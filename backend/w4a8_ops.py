@@ -2093,7 +2093,7 @@ class StreamingMagi2Wrapper:
                     return res
 
                 def _make_w4a8_linear(m, q_, sr_, sc_, cb_, gs_, rot_):
-                    fp8_list = None
+                    fp8_video = None
                     if (
                         self._fp8_compute
                         and not self._fp8_dense_disabled
@@ -2102,28 +2102,32 @@ class StreamingMagi2Wrapper:
                     ):
                         try:
                             sc_flat = sc_.view(-1)
-                            n_per = q_.shape[0] if m.num_modality == 1 else m.out_features
-                            n_parts = 1 if m.num_modality == 1 else m.num_modality
-                            cand = []
-                            for i in range(n_parts):
-                                r0, r1 = i * n_per, (i + 1) * n_per
-                                cand.append(
-                                    fp8_convrot.DenseFP8.from_packed(
-                                        q_[r0:r1].contiguous(),
-                                        sc_flat[r0:r1].float().contiguous(),
-                                    )
-                                )
-                            if any(d is not None for d in cand):
-                                fp8_list = cand
+                            # FP8 only for the VIDEO part. AUDIO & TEXT rows (~35x activation outliers)
+                            # keep alisson's exact BF16 path (_w4a16_linear); see the original comment below.
+                            n_vid = q_.shape[0] if m.num_modality == 1 else m.out_features
+                            fp8_video = fp8_convrot.DenseFP8.from_packed(
+                                q_[:n_vid].contiguous(),
+                                sc_flat[:n_vid].float().contiguous(),
+                            )
                         except Exception:
-                            fp8_list = None
+                            fp8_video = None
 
                     def _fwd(x: Tensor, sizes: list[int] | None = None) -> Tensor:
-                        if fp8_list is not None and not self._force_w4a16 and not self._fp8_dense_disabled:
+                        if fp8_video is not None and not self._force_w4a16 and not self._fp8_dense_disabled:
                             try:
-                                if m.num_modality == 1 and fp8_list[0] is not None:
-                                    xr = rotate_groups(x.to(torch.bfloat16).contiguous(), rot_).contiguous()
-                                    return fp8_list[0].linear(xr).to(x.dtype)
+                                if m.num_modality == 1:
+                                    v_len = self._cur_v_len
+                                    if v_len is not None and self._cur_total_s == x.shape[0]:
+                                        if 0 < v_len < x.shape[0]:
+                                            out = x.new_empty(x.shape[0], q_.shape[0])
+                                            xr = rotate_groups(x[:v_len].to(torch.bfloat16).contiguous(), rot_).contiguous()
+                                            out[:v_len].copy_(fp8_video.linear(xr).to(x.dtype))
+                                            out[v_len:].copy_(_w4a16_linear(x[v_len:], q_, sr_, sc_, cb_, gs_, rot_))
+                                            return out
+                                        if v_len == x.shape[0]:
+                                            xr = rotate_groups(x.to(torch.bfloat16).contiguous(), rot_).contiguous()
+                                            return fp8_video.linear(xr).to(x.dtype)
+                                    # unknown modality split: fall through to the original safe path
                                 if (
                                     m.num_modality > 1
                                     and sizes is not None
@@ -2133,16 +2137,12 @@ class StreamingMagi2Wrapper:
                                     out = x.new_empty(x.shape[0], m.out_features)
                                     for i, (rows, out_rows) in enumerate(zip(x.split(sizes), out.split(sizes))):
                                         if rows.shape[0]:
-                                            d_obj = fp8_list[i] if i < len(fp8_list) else None
-                                            if d_obj is not None:
+                                            r0, r1 = i * m.out_features, (i + 1) * m.out_features
+                                            if i == 0:
                                                 xr = rotate_groups(rows.to(torch.bfloat16).contiguous(), rot_).contiguous()
-                                                out_rows.copy_(d_obj.linear(xr).to(rows.dtype))
+                                                out_rows.copy_(fp8_video.linear(xr).to(rows.dtype))
                                             else:
-                                                r0, r1 = i * m.out_features, (i + 1) * m.out_features
-                                                if i == 0 and not self._force_w4a16:
-                                                    out_rows.copy_(_w4a8_linear(rows, q_[r0:r1], sr_[r0:r1], sc_[r0:r1], cb_, gs_, rot_))
-                                                else:
-                                                    out_rows.copy_(_w4a16_linear(rows, q_[r0:r1], sr_[r0:r1], sc_[r0:r1], cb_, gs_, rot_))
+                                                out_rows.copy_(_w4a16_linear(rows, q_[r0:r1], sr_[r0:r1], sc_[r0:r1], cb_, gs_, rot_))
                                     return out
                             except torch.cuda.OutOfMemoryError:
                                 raise

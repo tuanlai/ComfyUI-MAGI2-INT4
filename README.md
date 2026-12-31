@@ -22,6 +22,7 @@
   - **稠密线性**：INT4 码在加载时展开为 FP8，激活逐行量化后跑 `torch._scaled_mm`（cuBLASLt FP8 GEMM）。
   - 与常驻缓存、**DMD2 LoRA**、Grow、`cuDNN Fast` / `Spark` / `Sol Sparse` / `Similar` 全部兼容，不会像 WF-MAGI2 那样挂 LoRA 或开缓存就关注意力加速；遇到可恢复的算子异常自动回退原精确路径。
   - RAM 常驻层用双缓冲 pinned 暂存 + CUDA Event 异步 H2D 与计算重叠。
+  - **音频/文本模态保护（修 bug）**：FP8 仅用于视频 token。`num_modality > 1` 的层只对 modality 0（video）走 FP8，modality > 0（AUDIO/TEXT，alisson 注释约 35× 激活离群值）保持精确 BF16 `_w4a16_linear`；`num_modality == 1` 的共享层按 `_cur_v_len` 拆分，`:v_len` 视频行走 FP8、音频/文本/参考尾部走精确 BF16。修复早期实现把所有模态统一 FP8 量化导致音频量化噪声变大、听感电子音变重/变粗糙的问题。
 - **精度/确定性**：有损（激活 FP8 舍入 + TF32 旋转），同 seed 与 `Exact` 的 latent 余弦约 0.97–0.998；因 MoE down 使用 `atomic_add`，`FP8 Fast` 两次运行之间也会有约 0.976 的余弦抖动，`Exact` 则逐位可复现。要严格复现/挂 LoRA 建议留在 `Exact`。
 - 环境变量：`MAGI2_FP8_EPB`（默认 64）、`MAGI2_FP8_LIMIT`（默认 32768）。
 
@@ -114,6 +115,7 @@
 ### 5. 其他验证
 - **官方 `execution.validate_prompt`**：全部现有工作流原样 `valid=True`；改为 `speed_mode="FP8 Fast"`、`fps=20.0`、`sampler_name="unipc2_bh2_shifted"` 组合后同样全部 `valid=True`。
 - **20.0 fps 冒烟**：5s → 26 个视频 latent，解码 101 帧（5.05s），`FP8 Fast` 峰值 88.65 GiB，无回退。
+- **音频质量排查（FP8 Fast 模态隔离修复）**：实测对真实成片（00007–00011、WF）提取音轨分析后确认：从 `Exact`(00008) 切到 `FP8 Fast`(00009) 时音频高频粗糙指标上升，根因是 FP8 稠密层未像 alisson 原版那样把 AUDIO/TEXT 模态隔离走精确 BF16。修复后同提示词/参考图的 5s 对照（480×848、12.5fps、8 步、Grow 3 sizes、UniPC2）中，`FP8 Fast + Sol Sparse` 与 `Exact + Sol Sparse` 音频指标一致且优于/持平 WF 参考：高频帧占比 0.0241 vs 0.0237 vs WF 0.0255；谱平坦度 0.1985 vs 0.2055 vs WF 0.2076；过零率 0.0555 vs 0.0561 vs WF 0.0685；立体声相关 0.9910 vs 0.9866 vs WF 0.9919。同时确认 `UniPC2` 不是元凶：同 prompt 下 UniPC2 高频帧占比 0.0275 反而低于 Euler 的 0.0349。对照 WAV 在 `output/benchmarks/audio_U_*.wav`。
 - **多任务 OOM 回归**：先跑短片灌满 74 GiB 显存常驻（12 层），再切 20fps 15s 长片，自动淘汰 3 层到 9 层（55 GiB 档），完整跑完不 OOM，峰值 75–80 GiB。
 
 ---
