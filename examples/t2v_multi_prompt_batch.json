@@ -1,5 +1,5 @@
 {
-  "last_node_id": 9,
+  "last_node_id": 8,
   "last_link_id": 8,
   "nodes": [
     {
@@ -12,7 +12,7 @@
       ],
       "size": [
         400,
-        900
+        620
       ],
       "flags": {},
       "order": 0,
@@ -56,10 +56,6 @@
       "widgets_values": [
         "Balanced (Recommended)",
         "Auto (Recommend Best)",
-        0.0,
-        0.0,
-        0,
-        0,
         0.0,
         0.0
       ]
@@ -105,8 +101,7 @@
         true,
         "",
         "Auto",
-        "Auto",
-        false
+        "Auto"
       ]
     },
     {
@@ -288,10 +283,10 @@
       "widgets_values": [
         42,
         "fixed",
-        8,
-        "unipc2_bh2_shifted",
+        16,
+        "euler",
         "magi2_shifted",
-        "Exact",
+        "Turbo (1.9x)",
         true,
         8,
         7.0,
@@ -300,9 +295,7 @@
         30.0,
         0,
         false,
-        "Flash H8",
-        "Off",
-        false
+        "Flash H8"
       ]
     },
     {
@@ -446,30 +439,6 @@
         "mp4",
         "auto"
       ]
-    },
-    {
-      "id": 9,
-      "type": "MarkdownNote",
-      "pos": [
-        1350,
-        -220
-      ],
-      "size": [
-        420,
-        210
-      ],
-      "flags": {},
-      "order": 0,
-      "mode": 0,
-      "inputs": [],
-      "outputs": [],
-      "title": "Schedule and ghosting",
-      "properties": {},
-      "widgets_values": [
-        "**Keep `sampler_name` on `unipc2_bh2_shifted` and `scheduler` on `magi2_shifted`** (not `normal`). `unipc2_bh2_logsnr` can cause ghosting with few steps: doubled or smeared arms, legs and bodies.\n\n`euler` with `magi2_shifted` works too."
-      ],
-      "color": "#432",
-      "bgcolor": "#653"
     }
   ],
   "links": [

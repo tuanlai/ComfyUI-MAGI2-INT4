@@ -6,7 +6,6 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
@@ -53,21 +52,8 @@ def main() -> int:
 
     class_map = mod.NODE_CLASS_MAPPINGS
     wf_files = sorted(EXAMPLES.glob("*.json"))
-    assert len(wf_files) == 24, f"Expected 24 example workflows, found {len(wf_files)}"
-    # Audit dropdowns with the example checkpoints available even on CPU-only CI.
-    paths = sys.modules[mod.__name__ + ".backend.paths"]
-    discover = paths.discover_models
+    assert len(wf_files) == 16, f"Expected 16 example workflows, found {len(wf_files)}"
 
-    def example_files(kind):
-        if kind == "model":
-            return {name: Path(name) for name in ("qtip_2bit_sharded", "entropack_2b_unified.safetensors")}
-        return discover(kind)
-
-    with patch.object(paths, "discover_models", example_files):
-        return audit(wf_files, class_map)
-
-
-def audit(wf_files, class_map):
     errors: list[str] = []
     for wf_path in wf_files:
         wf = json.loads(wf_path.read_text(encoding="utf-8"))

@@ -1,5 +1,5 @@
 {
-  "last_node_id": 10,
+  "last_node_id": 9,
   "last_link_id": 11,
   "nodes": [
     {
@@ -12,7 +12,7 @@
       ],
       "size": [
         400,
-        900
+        620
       ],
       "flags": {},
       "order": 0,
@@ -56,10 +56,6 @@
       "widgets_values": [
         "Fast 6 Steps (DMD2 LoRA)",
         "Auto (Recommend Best)",
-        0.0,
-        0.0,
-        0,
-        0,
         0.0,
         0.0
       ]
@@ -105,8 +101,7 @@
         true,
         "",
         "Auto",
-        "Auto",
-        false
+        "Auto"
       ]
     },
     {
@@ -148,9 +143,7 @@
         "magi2_dmd2_v3_4-6step_WIP_g0042.safetensors",
         1.0,
         "",
-        "auto",
-        1,
-        0
+        "auto"
       ]
     },
     {
@@ -330,7 +323,7 @@
         42,
         "fixed",
         6,
-        "unipc2_bh2_shifted",
+        "euler",
         "magi2_shifted",
         "Exact",
         true,
@@ -341,9 +334,7 @@
         30.0,
         0,
         false,
-        "Flash H8",
-        "Off",
-        false
+        "Flash H8"
       ]
     },
     {
@@ -492,30 +483,6 @@
         "mp4",
         "auto"
       ]
-    },
-    {
-      "id": 10,
-      "type": "MarkdownNote",
-      "pos": [
-        1350,
-        -220
-      ],
-      "size": [
-        420,
-        210
-      ],
-      "flags": {},
-      "order": 0,
-      "mode": 0,
-      "inputs": [],
-      "outputs": [],
-      "title": "Schedule and ghosting",
-      "properties": {},
-      "widgets_values": [
-        "**Keep `sampler_name` on `unipc2_bh2_shifted` and `scheduler` on `magi2_shifted`** (not `normal`). `unipc2_bh2_logsnr` can cause ghosting with few steps: doubled or smeared arms, legs and bodies.\n\n`euler` with `magi2_shifted` works too."
-      ],
-      "color": "#432",
-      "bgcolor": "#653"
     }
   ],
   "links": [

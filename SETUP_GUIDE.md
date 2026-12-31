@@ -16,7 +16,7 @@ You only need this page if the [3 steps](https://github.com/alisson-anjos/MAGI-2
 Every version also needs about 20 GB for the text encoder and the decoders.
 
 - **QTIP-1.5-Mix** is a little softer. With the LoRA, use 8 steps.
-- **Ternary** is called `lf_progressive/magi2_lf_non_moe_w6a8.safetensors` in the list of *Load Model*. It is made for low-end PCs: fine detail such as fur and fabric is softer and can show a woven pattern, and the LoRA can leave coloured bands. Use 8 steps or more without the LoRA.
+- **Ternary** is called `lf_progressive/magi2_lf_non_moe_w6a8.safetensors` in the list of *Load Model*. It is made for low-end PCs: fine detail such as fur and fabric is softer and can show a woven pattern, and the LoRA can leave coloured bands. Use 16 steps without the LoRA.
 
 ## One file or a folder?
 

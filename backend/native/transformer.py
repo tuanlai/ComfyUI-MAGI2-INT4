@@ -56,20 +56,49 @@ class ForwardContext:
         self.valid = valid
 
 
+_RMS_CHUNK_ROWS = 65536
+
+
 def rms_norm(
     x: torch.Tensor, weight: Optional[torch.Tensor], sizes: list[int], eps: float, out_dtype: torch.dtype
 ) -> torch.Tensor:
     """RMSNorm over the last dim, unscaled if ``weight`` is None; a weight of several modalities [E * dim] applies to
-    the modality-sorted rows of ``x`` by ``sizes``."""
-    t = x.float()
-    t = t * torch.rsqrt(t.pow(2).mean(-1, keepdim=True) + eps)
-    if weight is None:
-        return t.to(out_dtype)
-    w = weight.float().view(-1, x.shape[-1])
-    if w.shape[0] > 1:
-        w = w.repeat_interleave(torch.tensor(sizes).to(x.device, non_blocking=True), dim=0, output_size=x.shape[0])
-        w = w.view(x.shape[0], *([1] * (x.dim() - 2)), x.shape[-1])
-    return (t * w).to(out_dtype)
+    the modality-sorted rows of ``x`` by ``sizes``. Row-chunked for long sequences (bit-exact per row)."""
+    if x.shape[0] <= _RMS_CHUNK_ROWS or x.numel() == 0:
+        t = x.float()
+        t = t * torch.rsqrt(t.pow(2).mean(-1, keepdim=True) + eps)
+        if weight is None:
+            return t.to(out_dtype)
+        w = weight.float().view(-1, x.shape[-1])
+        if w.shape[0] > 1:
+            w = w.repeat_interleave(torch.tensor(sizes).to(x.device, non_blocking=True), dim=0, output_size=x.shape[0])
+            w = w.view(x.shape[0], *([1] * (x.dim() - 2)), x.shape[-1])
+        return (t * w).to(out_dtype)
+
+    out = torch.empty(x.shape, dtype=out_dtype, device=x.device)
+    wm = None
+    if weight is not None:
+        wm = weight.float().view(-1, x.shape[-1])
+        if wm.shape[0] > 1:
+            row_mod = torch.repeat_interleave(
+                torch.arange(wm.shape[0], device=x.device, dtype=torch.long),
+                torch.tensor(sizes, device=x.device, dtype=torch.long),
+                output_size=x.shape[0],
+            )
+        else:
+            row_mod = None
+    else:
+        row_mod = None
+    tail_view = (*([1] * (x.dim() - 2)), x.shape[-1])
+    for s in range(0, x.shape[0], _RMS_CHUNK_ROWS):
+        e = min(x.shape[0], s + _RMS_CHUNK_ROWS)
+        t = x[s:e].float()
+        t = t * torch.rsqrt(t.pow(2).mean(-1, keepdim=True) + eps)
+        if wm is not None:
+            wc = wm[row_mod[s:e]] if row_mod is not None else wm[0]
+            t = t * (wc.view(e - s, *tail_view) if row_mod is not None else wc)
+        out[s:e] = t.to(out_dtype)
+    return out
 
 
 class RMSNorm(nn.Module):
@@ -113,11 +142,23 @@ def swiglu7(x: torch.Tensor) -> torch.Tensor:
 
 
 def apply_rope(x: torch.Tensor, rope: torch.Tensor) -> torch.Tensor:
-    """Rotate the first ``rope.shape[-1]`` features of ``x`` [rows, heads, head_dim] by each row's [sin | cos]."""
+    """Rotate the first ``rope.shape[-1]`` features of ``x`` [rows, heads, head_dim] by each row's [sin | cos].
+    Row-chunked for long sequences (bit-exact FP32 math per row)."""
     half = rope.shape[-1] // 2
-    sin, cos = rope.float()[:, None].tensor_split(2, -1)
-    x1, x2, rest = x[..., :half], x[..., half : 2 * half], x[..., 2 * half :]
-    return torch.cat([x1 * cos - x2 * sin, x2 * cos + x1 * sin, rest], -1).bfloat16()
+    if x.shape[0] <= 65536:
+        sin, cos = rope.float()[:, None].tensor_split(2, -1)
+        x1, x2, rest = x[..., :half], x[..., half : 2 * half], x[..., 2 * half :]
+        return torch.cat([x1 * cos - x2 * sin, x2 * cos + x1 * sin, rest], -1).bfloat16()
+    rf = rope.float()
+    out = torch.empty(x.shape, dtype=torch.bfloat16, device=x.device)
+    for s in range(0, x.shape[0], 8192):
+        e = min(x.shape[0], s + 8192)
+        sc = rf[s:e, :half].unsqueeze(1)
+        cc = rf[s:e, half : 2 * half].unsqueeze(1)
+        xf = x[s:e].float()
+        x1, x2, rest = xf[..., :half], xf[..., half : 2 * half], xf[..., 2 * half :]
+        out[s:e].copy_(torch.cat([x1 * cc - x2 * sc, x2 * cc + x1 * sc, rest], -1).bfloat16())
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -158,26 +199,88 @@ class Attention(nn.Module):
     def forward(self, x: torch.Tensor, rope: torch.Tensor, ctx: ForwardContext) -> torch.Tensor:
         rows, H, G, D = x.shape[0], self.num_heads_q, self.num_heads_kv, self.head_dim
         x = self.pre_norm(x, ctx.sizes)
-        g = self.linear_g(x.float(), ctx.sizes)
+        # Row-chunk FP32 gating projection and post-attention gate multiply for long clips
+        # (mathematically bit-exact per row, avoids multi-GB FP32 temporaries).
+        long_seq = rows > 65536
+        if long_seq:
+            g = torch.empty(rows, H, dtype=torch.float32, device=x.device)
+            lin_w = self.linear_g.weight
+            lin_w_view = lin_w.view(lin_w.shape[0] // H, H, -1) if lin_w is not None and lin_w.dtype == torch.float32 else None
+            # Use original linear_g in bounded row slices with its matching sizes slice
+            sizes_cum = [0]
+            for s_sz in ctx.sizes:
+                sizes_cum.append(sizes_cum[-1] + int(s_sz))
+            def _sub_sizes(a: int, b: int) -> list[int]:
+                # counts of modality-sorted rows whose global indices fall inside [a, b)
+                out_s = []
+                for m in range(len(sizes_cum) - 1):
+                    lo, hi = sizes_cum[m], sizes_cum[m + 1]
+                    out_s.append(max(0, min(hi, b) - max(lo, a)))
+                return out_s
+            for a in range(0, rows, 16384):
+                b = min(rows, a + 16384)
+                g[a:b] = self.linear_g(x[a:b].float(), _sub_sizes(a, b))
+        else:
+            g = self.linear_g(x.float(), ctx.sizes)
         q, k, v = self.linear_qkv(x, ctx.sizes).split([self.q_size, self.kv_size, self.kv_size], dim=1)
+        del x
         # Norms run in the modality order, RoPE and attention in the sequence order.
-        q = apply_rope(self.q_norm(q.reshape(rows, H, D), ctx.sizes)[ctx.inv_perm], rope)
-        k = apply_rope(self.k_norm(k.reshape(rows, G, D), ctx.sizes)[ctx.inv_perm], rope)
-        v = v.reshape(rows, G, D)[ctx.inv_perm]
+        if long_seq:
+            dev = self.sinks.device
+            q_in = q.reshape(rows, H, D)
+            k_in = k.reshape(rows, G, D)
+            q_seq = torch.empty(rows, H, D, dtype=torch.bfloat16, device=dev)
+            k_seq = torch.empty(rows, G, D, dtype=torch.bfloat16, device=dev)
+            qw = self.q_norm.weight.float().view(-1, D)
+            kw = self.k_norm.weight.float().view(-1, D)
+            if qw.shape[0] > 1:
+                wq_rows = qw.repeat_interleave(torch.tensor(ctx.sizes, device=dev), dim=0, output_size=rows)
+                wk_rows = kw.repeat_interleave(torch.tensor(ctx.sizes, device=dev), dim=0, output_size=rows)
+            else:
+                wq_rows = qw  # [1, D] broadcast to all rows
+                wk_rows = kw
+            inv_p = ctx.inv_perm
+            for a in range(0, rows, 8192):
+                b = min(rows, a + 8192)
+                src = inv_p[a:b]
+                qc = q_in.index_select(0, src).float()
+                wqc = (wq_rows[a:b] if wq_rows.shape[0] > 1 else wq_rows).unsqueeze(1)
+                wkc = (wk_rows[a:b] if wk_rows.shape[0] > 1 else wk_rows).unsqueeze(1)
+                qc = qc * torch.rsqrt(qc.pow(2).mean(-1, keepdim=True) + self.q_norm.eps) * wqc
+                q_seq[a:b] = apply_rope(qc, rope[a:b])
+                kc = k_in.index_select(0, src).float()
+                kc = kc * torch.rsqrt(kc.pow(2).mean(-1, keepdim=True) + self.k_norm.eps) * wkc
+                k_seq[a:b] = apply_rope(kc, rope[a:b])
+            v_seq = torch.empty(rows, G, D, dtype=torch.bfloat16, device=dev)
+            vr = v.reshape(rows, G, D)
+            for a in range(0, rows, 32768):
+                b = min(rows, a + 32768)
+                v_seq[a:b].copy_(vr[inv_p[a:b]])
+            q, k, v = q_seq, k_seq, v_seq
+        else:
+            q = apply_rope(self.q_norm(q.reshape(rows, H, D), ctx.sizes)[ctx.inv_perm], rope)
+            k = apply_rope(self.k_norm(k.reshape(rows, G, D), ctx.sizes)[ctx.inv_perm], rope)
+            v = v.reshape(rows, G, D)[ctx.inv_perm]
 
         q, k, v = parallel.seq_to_head(q), parallel.seq_to_head(k), parallel.seq_to_head(v)
         sinks = self.sinks.chunk(parallel.world_size(), dim=-1)[parallel.rank()]
         gate = torch.sigmoid(g).view(rows, H)
-        from ..attention import backend, head_need
-        from ..gate_budget import head_need as find_need
-
-        need = head_need.set(find_need(gate, v, self.linear_proj, ctx.sizes) if backend.get() == "Similar" else None)
+        from ..attention import backend as _att_backend, head_need as _head_need_var
+        from ..gate_budget import head_need as _find_need
+        need_token = _head_need_var.set(_find_need(gate, v, self.linear_proj, ctx.sizes) if _att_backend.get() == "Similar" else None)
         try:
             out = parallel.head_to_seq(attention_with_sinks(q, k, v, sinks, ctx.valid))
         finally:
-            head_need.reset(need)
-
-        out = (out[ctx.perm].float() * gate.float()[..., None]).flatten(1).bfloat16()
+            _head_need_var.reset(need_token)
+        if long_seq:
+            gated = torch.empty(rows, H * D, dtype=torch.bfloat16, device=out.device)
+            for a in range(0, rows, 16384):
+                b = min(rows, a + 16384)
+                part = out.index_select(0, ctx.perm[a:b]).float() * gate[a:b].float().unsqueeze(-1)
+                gated[a:b].copy_(part.reshape(b - a, H * D).bfloat16())
+            out = gated
+        else:
+            out = (out[ctx.perm].float() * gate.float()[..., None]).flatten(1).bfloat16()
         return self.linear_proj(out, ctx.sizes)
 
 
@@ -232,12 +335,23 @@ class MultiHeadMoE(nn.Module):
         return self.W_gate_up[i, :f].t(), self.W_gate_up[i, f:].t(), self.W_down[i].t()
 
     def _route(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """x [S, lH, d] -> per local head the top-k (probs, expert ids), each [lH, S, top_k]."""
+        """x [S, lH, d] -> per local head the top-k (probs, expert ids), each [lH, S, top_k]. Row-chunked for long clips."""
         lH, E = self.local_heads, self.num_experts
         rows = slice(self.head_start * E, (self.head_start + lH) * E)
         gate = self.router.weight[rows].view(lH, E, self.d_head).float()
+        bias = self.router.expert_bias[rows].view(lH, 1, E)
+        if x.shape[0] > 65536:
+            ps, ix = [], []
+            for s in range(0, x.shape[0], 16384):
+                e = min(x.shape[0], s + 16384)
+                scores = torch.sigmoid(torch.einsum("shd,hed->hse", x[s:e].float(), gate))
+                biased = scores + bias
+                ids_c = biased.topk(self.top_k, dim=-1).indices
+                probs_c = F.normalize(scores.gather(-1, ids_c), p=1, dim=-1, eps=1e-12) * self.route_scale
+                ps.append(probs_c); ix.append(ids_c)
+            return torch.cat(ps, dim=1), torch.cat(ix, dim=1)
         scores = torch.sigmoid(torch.einsum("shd,hed->hse", x.float(), gate))
-        biased = scores + self.router.expert_bias[rows].view(lH, 1, E)
+        biased = scores + bias
         ids = biased.topk(self.top_k, dim=-1).indices
         probs = F.normalize(scores.gather(-1, ids), p=1, dim=-1, eps=1e-12) * self.route_scale
         return probs, ids

@@ -25,11 +25,6 @@ MODEL_CHOICES = [
     "QTIP-1.5-Mix (~105 GB)",
     "W4A8 int (~256 GB)",
     "Ternary, low-end PC (~115 GB)",
-    "EntroPack 3.4b (~212 GB, exp)",
-    "EntroPack 3b (~188 GB, exp)",
-    "EntroPack 2.3b (~148 GB, exp)",
-    "EntroPack 2b (~131 GB, exp)",
-    "EntroPack 1.7b (~113 GB, exp)",
 ]
 
 _QUANT_INFO = {
@@ -56,36 +51,6 @@ _QUANT_INFO = {
         "folder": "magi2_lf_non_moe_w6a8",
         "size_gb": 115.0,
         "download_cmd": "python download_models.py --quant lf-ternary",
-    },
-    "EntroPack 3.4b (~212 GB, exp)": {
-        "key": "entropack_3.4b",
-        "folder": "entropack_3.4b_sharded",
-        "size_gb": 213.0,
-        "download_cmd": "hf download Alissonerdx/MAGI-2-ComfyUI --include \"entropack_3.4b_sharded/*\"",
-    },
-    "EntroPack 3b (~188 GB, exp)": {
-        "key": "entropack_3b",
-        "folder": "entropack_3b_sharded",
-        "size_gb": 189.8,
-        "download_cmd": "hf download Alissonerdx/MAGI-2-ComfyUI --include \"entropack_3b_sharded/*\"",
-    },
-    "EntroPack 2.3b (~148 GB, exp)": {
-        "key": "entropack_2.3b",
-        "folder": "entropack_2.3b_sharded",
-        "size_gb": 149.2,
-        "download_cmd": "hf download Alissonerdx/MAGI-2-ComfyUI --include \"entropack_2.3b_sharded/*\"",
-    },
-    "EntroPack 2b (~131 GB, exp)": {
-        "key": "entropack_2b",
-        "folder": "entropack_2b_sharded",
-        "size_gb": 131.3,
-        "download_cmd": "hf download Alissonerdx/MAGI-2-ComfyUI --include \"entropack_2b_sharded/*\"",
-    },
-    "EntroPack 1.7b (~113 GB, exp)": {
-        "key": "entropack_1.7b",
-        "folder": "entropack_1.7b_sharded",
-        "size_gb": 113.9,
-        "download_cmd": "hf download Alissonerdx/MAGI-2-ComfyUI --include \"entropack_1.7b_sharded/*\"",
     },
 }
 
@@ -197,10 +162,7 @@ def _detect_ram() -> tuple[float, float]:
 
 def automatic_ram_gb() -> float:
     """What ``ram_gb = 0`` means: the RAM that is free now, less enough for the system and the text encoder."""
-    from . import kept_ram
-
     total, free = _detect_ram()
-    free += kept_ram.held() / 1024**3  # the experts of the last video: this one takes them over
     return float(int(max(0.0, free - max(20.0, 0.22 * total))))
 
 
@@ -262,8 +224,7 @@ def _pick_quant(hw: dict[str, Any], goal: str, model_choice: str) -> str:
     small = 0.0 < ram < 50.0 or (0.0 < vram < 20.0 and 0.0 < ram < 100.0)
     best = "QTIP-1.5-Mix (~105 GB)" if small else "QTIP 2-bit (~128 GB)"
     installed = [str(m).lower() for m in (hw.get("installed_models") or [])]
-    order = [best, "QTIP 2-bit (~128 GB)", "QTIP-1.5-Mix (~105 GB)", "W4A8 int (~256 GB)"]
-    # Never Ternary: QTIP-1.5-Mix is smaller and keeps more detail. It can still be chosen by hand.
+    order = [best, "QTIP 2-bit (~128 GB)", "QTIP-1.5-Mix (~105 GB)", "W4A8 int (~256 GB)", "Ternary, low-end PC (~115 GB)"]
     for name in order:
         if any(_QUANT_INFO[name]["folder"] in m or _QUANT_INFO[name]["key"] in m for m in installed):
             return name
@@ -354,10 +315,8 @@ def recommend_config(
         warnings.append(f"Recommended folder '{qinfo['folder']}' not detected locally (found: {', '.join(installed_models[:3])}).")
     elif not model_installed and not installed_models:
         warnings.append(f"No MAGI-2 checkpoint found yet. Run: {qinfo['download_cmd']}")
-    if picked_quant.startswith("Ternary"):
-        warnings.append("Ternary has less fine detail. QTIP-1.5-Mix is a smaller download (105 GiB) and keeps more of it.")
     if not has_dmd2:
-        warnings.append("No DMD2 LoRA found in models/loras/. Download the updated 109 MB g0042 LoRA for 6 to 8 steps, or use 8 steps without LoRA.")
+        warnings.append("No DMD2 LoRA found in models/loras/. Download the updated 109 MB g0042 LoRA for 6 to 8 steps, or use 16 steps without LoRA.")
     if not hw.get("has_qwen", True):
         warnings.append("Missing Qwen3.5-27B text encoder in models/text_encoders/.")
     if not hw.get("has_turbo_vae", True) or not hw.get("has_ear_vae", True):
@@ -390,7 +349,7 @@ def recommend_config(
         "height": int(height),
         "steps": int(steps),
         "use_dmd2_lora": use_dmd2_lora,
-        "sampler_name": "unipc2_bh2_shifted",
+        "sampler_name": "euler",
         "scheduler": "magi2_shifted",
         "video_shift": 7.0,
         "audio_shift": 3.0,
@@ -401,8 +360,8 @@ def recommend_config(
         f"MAGI-2 Hardware Advisor — {hw.get('gpu_name', 'GPU')} ({vram_gb:.1f} GiB VRAM | {ram_total:.0f} GiB RAM)",
         f"Goal: {goal}",
         f"Recommended Quant: {picked_quant} [{storage_mode}]",
-        f"Load Model: ram_gb=0 (automatic, {ram_gb:g} GB now), vram_preset={vram_preset}, direct_io=True, prefetch=True",
-        f"Sampler: {width}x{height}, steps={steps} (DMD2 109 MB g0042) | 8 (no LoRA), attention={attention_backend}, v_shift=7.0, a_shift=3.0",
+        f"Load Model: ram_gb={ram_gb:g}, vram_preset={vram_preset}, direct_io=True, prefetch=True",
+        f"Sampler: {width}x{height}, steps={steps} (DMD2 109 MB g0042) | 16 (no LoRA), attention={attention_backend}, v_shift=7.0, a_shift=3.0",
         f"Decode: tile_size={tile_size} (automatic)",
         f"Download: {qinfo['download_cmd']}",
     ]
@@ -410,57 +369,6 @@ def recommend_config(
         lines.append("Warnings:")
         for w in warnings:
             lines.append(f"  - {w}")
-    rec["summary_text"] = "\n".join(lines)
-    return rec
-
-
-def _installed_model(folder: str) -> Path | None:
-    """The folder of an installed model: the one that was asked for, or the first."""
-    from .paths import discover_models
-
-    found = discover_models("model")
-    for name, path in found.items():
-        if folder and folder in name:
-            return path
-    return next(iter(found.values()), None)
-
-
-def with_estimate(hw: dict[str, Any], rec: dict[str, Any], width: int = 0, height: int = 0, seconds: float = 0.0, fps: float = 0.0, steps: int = 0) -> dict[str, Any]:
-    """``rec`` for the video that was asked for, with the time it takes on this PC. 0 keeps the recommended value."""
-    from . import speed
-
-    width, height = int(width) // 16 * 16 or rec["width"], int(height) // 16 * 16 or rec["height"]
-    seconds, fps = float(seconds) or 5.0, float(fps) or 12.5
-    steps = int(steps) or rec["steps"]
-    measured = speed.saved()
-    vram_free = max(0.0, float(hw.get("vram_gb", 0.0)) - 1.5)  # the desktop and other programs
-    can_run = speed.attentions()
-    kept = [a for a in dict.fromkeys(["Default", *can_run]) if a in speed.SQUARE]
-    options = [
-        speed.estimate(width, height, seconds, fps, steps, a, rec["quant_folder"], rec["quant_size_gb"], vram_free, rec["ram_gb"], measured)
-        for a in kept
-    ]
-    best = options[0]
-    # In long videos the default attention takes most of the time. SageAttention is the fast one with full attention.
-    sage = next((o for o in options if o["attention"] == "SageAttention"), None)
-    if sage is not None and sage["tokens"] > 60000:
-        best = sage
-        rec["attention_backend"] = "SageAttention"
-    rec.update(width=width, height=height, video_seconds=seconds, fps=fps, estimate=best, estimates=options, speed=measured)
-    warnings = rec["warnings"]
-    if vram_free > 0 and not best["fits"]:
-        warnings.append(f"This video needs about {best['vram_needed_gb']:.0f} GB on the card. At {width}x{height}, about {best['longest_seconds']:g} s fit.")
-    disk = float(measured.get("disk_gb_s") or 0.0)
-    if 0.0 < disk < 2.0:
-        warnings.append(f"The disk with the models reads {disk:g} GB/s. An NVMe SSD makes every step much faster.")
-    lines = [
-        f"Sampler: {width}x{height}, steps={rec['steps']} with LoRA | 8 without, attention={rec['attention_backend']}, v_shift=7.0, a_shift=3.0"
-        if line.startswith("Sampler:") else line for line in rec["summary_text"].split("\n")
-    ]
-    where = "measured on this PC" if best["from_runs"] else "estimate" if best["measured"] else "rough estimate, press Measure Speed"
-    lines.insert(2, f"Video: {width}x{height}, {seconds:g} s at {fps:g} fps, {steps} steps -> about {speed.words(best['seconds'])} ({where})")
-    if disk:
-        lines.insert(2, f"Speed: disk {disk:g} GB/s, card {float(measured.get('card_tflops') or 0):g} TFLOPS")
     rec["summary_text"] = "\n".join(lines)
     return rec
 
@@ -481,21 +389,6 @@ def register_routes() -> None:
         if server is None:
             return
         routes = server.routes
-
-        @routes.post("/magi2/measure_speed")
-        async def _speed_handler(request):
-            import asyncio
-
-            from . import speed
-
-            if server.prompt_queue.get_tasks_remaining() > 0:  # both the video and the result would suffer
-                return web.json_response({"error": "A workflow is running. Measure when the queue is empty."}, status=409)
-            model = _installed_model(request.rel_url.query.get("folder", ""))
-            try:
-                row = await asyncio.get_running_loop().run_in_executor(None, speed.measure, model)
-            except Exception as exc:
-                return web.json_response({"error": f"{type(exc).__name__}: {exc}"}, status=500)
-            return web.json_response(row)
 
         @routes.get("/magi2/hardware_advisor")
         async def _advisor_handler(request):
@@ -518,14 +411,6 @@ def register_routes() -> None:
             goal = q.get("goal", GOALS[0])
             model_choice = q.get("model_choice", MODEL_CHOICES[0])
             rec = recommend_config(hw, goal=goal, model_choice=model_choice)
-
-            def number(name: str) -> float:
-                try:
-                    return max(0.0, float(q.get(name, 0) or 0))
-                except ValueError:
-                    return 0.0
-
-            rec = with_estimate(hw, rec, int(number("width")), int(number("height")), number("seconds"), number("fps"), int(number("steps")))
             return web.json_response({"hardware": hw, "recommendation": rec})
 
         _ROUTES_REGISTERED = True

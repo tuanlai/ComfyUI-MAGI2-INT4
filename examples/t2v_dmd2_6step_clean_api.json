@@ -13,8 +13,7 @@
       "direct_io": true,
       "model_path_override": "",
       "progressive_experts_dir": "Auto",
-      "progressive_bpw": "Auto",
-      "keep_in_ram": false
+      "progressive_bpw": "Auto"
     }
   },
   "2": {
@@ -53,7 +52,7 @@
       ],
       "seed": 42,
       "steps": 6,
-      "sampler_name": "unipc2_bh2_shifted",
+      "sampler_name": "euler",
       "scheduler": "magi2_shifted",
       "speed_mode": "Exact",
       "live_metrics": true,
@@ -64,9 +63,7 @@
       "spark_keep_percent": 30.0,
       "spark_warmup": "Flash H8",
       "preview_step": 0,
-      "save_resume_checkpoint": false,
-      "grow": "Off",
-      "show_simulations": false
+      "save_resume_checkpoint": false
     }
   },
   "5": {
@@ -122,9 +119,7 @@
       "lora": "magi2_dmd2_v3_4-6step_WIP_g0042.safetensors",
       "strength": 1.0,
       "lora_path_override": "",
-      "skip_layers": "auto",
-      "first_step": 1,
-      "last_step": 0
+      "skip_layers": "auto"
     }
   }
 }

@@ -21,8 +21,6 @@ from typing import Sequence
 import torch
 from torch import Tensor
 
-from .rocm_guard import hide_fp8_from_triton
-
 from .pread_safetensors import AlignedPinnedBuffer, PreadSafetensors, alloc_exact_pinned
 
 try:
@@ -285,8 +283,6 @@ _SM89_CACHE: dict[int, bool] = {}
 
 def _triton_safe_sr(sr: Tensor) -> Tensor:
     """Upcast FP8 E4M3 group scales to FP32 on GPUs older than SM 8.9 (Ampere lacks fp8e4nv in Triton)."""
-    if hide_fp8_from_triton(sr):
-        return sr.to(torch.float32).contiguous()
     if sr.dtype == torch.float8_e4m3fn and sr.is_cuda:
         idx = sr.device.index if sr.device.index is not None else 0
         has_fp8 = _SM89_CACHE.get(idx)

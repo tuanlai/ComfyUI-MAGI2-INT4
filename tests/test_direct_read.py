@@ -101,21 +101,3 @@ class TestDirectRead(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-if __name__ == "__main__":
-    unittest.main()
-
-
-def test_a_passing_slab_does_not_take_the_room_of_the_largest_one() -> None:
-    import threading
-    import types
-
-    from backend.entropack_ops import EntroPackSlabReader as R
-
-    made = []
-    r = types.SimpleNamespace(_lock=threading.RLock(), _leaving=[], _staging=[], _staging_made=0, _lap=0, prefetch_ahead=16,
-                              _size={"block.layers.2.mlp.moe_mlp.W_down.ep_slab_000": 5_000, "pre_adapter.x.ep_slab_000": 900_000},
-                              _alloc_exact_pinned=lambda shape, dtype, pin_memory: made.append(shape[0]) or shape)
-    R._staging_buffer(r, 4_000)
-    R._staging_buffer(r, 900_000)
-    assert made[0] < 20_000 and made[1] >= 900_000

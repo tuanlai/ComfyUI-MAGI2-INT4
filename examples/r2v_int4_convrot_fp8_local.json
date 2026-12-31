@@ -1,0 +1,988 @@
+{
+  "last_node_id": 30,
+  "last_link_id": 15,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "MAGI2LoadModel",
+      "pos": [
+        40,
+        60
+      ],
+      "size": [
+        360,
+        350
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MAGI2_MODEL",
+          "slot_index": 0,
+          "links": [
+            1
+          ]
+        }
+      ],
+      "title": "MAGI-2 · Load Model (INT4-ConvRot 全驻留)",
+      "properties": {
+        "Node name for S&R": "MAGI2LoadModel"
+      },
+      "widgets_values": [
+        "MAGI-2-INT4-ConvRot",
+        156.0,
+        "Manual",
+        74.0,
+        64,
+        1024,
+        true,
+        true,
+        true,
+        "",
+        "Auto",
+        "Auto"
+      ]
+    },
+    {
+      "id": 2,
+      "type": "MAGI2W4A8TextEncode",
+      "pos": [
+        760,
+        420
+      ],
+      "size": [
+        400,
+        280
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "references",
+          "type": "MAGI2_REF_SPEC",
+          "link": 11,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "cond",
+          "type": "MAGI2_COND",
+          "slot_index": 0,
+          "links": [
+            14
+          ]
+        }
+      ],
+      "title": "MAGI-2 · Text Encode (FP8 高精度)",
+      "properties": {
+        "Node name for S&R": "MAGI2W4A8TextEncode"
+      },
+      "widgets_values": [
+        "text_encoder",
+        "保留 ref_1 中人物的外貌、发型、服装与配色特征，保留 ref_2 中人物的五官、发型、服装与配色特征；忽略参考图中的背景、排版与遮挡元素。\n\n两个角色在黄昏时分的河畔石板路上并肩漫步，暖金色的逆光勾勒出他们的轮廓。ref_1 与 ref_2 自然地牵着手，偶尔侧头相视微笑，步伐缓慢而放松，衣袖与发丝随微风轻轻摆动。【镜头】前半段侧面跟拍全身，展现两人牵手漫步的姿态与河面反光；后半段切换至正面中近景，两人继续向镜头方向走来，画面柔和唯美。\n【声音】环境有轻柔的河水流淌声、微风拂动树叶声与两人自然同步的脚步声，无背景音乐，无旁白，无字幕。",
+        ""
+      ]
+    },
+    {
+      "id": 3,
+      "type": "MAGI2EmptyLatent",
+      "pos": [
+        760,
+        60
+      ],
+      "size": [
+        360,
+        250
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "first_frame",
+          "type": "IMAGE",
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "guide_audio",
+          "type": "AUDIO",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "latent",
+          "type": "MAGI2_LATENT",
+          "slot_index": 0,
+          "links": [
+            15
+          ]
+        }
+      ],
+      "title": "MAGI-2 · Empty Latent",
+      "properties": {
+        "Node name for S&R": "MAGI2EmptyLatent"
+      },
+      "widgets_values": [
+        848,
+        480,
+        5.0,
+        12.5,
+        1,
+        "auto"
+      ]
+    },
+    {
+      "id": 4,
+      "type": "MAGI2Sampler",
+      "pos": [
+        1180,
+        60
+      ],
+      "size": [
+        420,
+        820
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MAGI2_MODEL",
+          "link": 2
+        },
+        {
+          "name": "positive",
+          "type": "MAGI2_COND",
+          "link": 14
+        },
+        {
+          "name": "latent_image",
+          "type": "MAGI2_LATENT",
+          "link": 15
+        },
+        {
+          "name": "sampler",
+          "type": "SAMPLER",
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "sigmas",
+          "type": "SIGMAS",
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "ref_latents",
+          "type": "MAGI2_REF_LATENTS",
+          "link": 13,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "samples",
+          "type": "MAGI2_SAMPLES",
+          "slot_index": 0,
+          "links": [
+            3
+          ]
+        },
+        {
+          "name": "report",
+          "type": "STRING",
+          "slot_index": 1,
+          "links": []
+        }
+      ],
+      "title": "MAGI-2 · Sampler (6步 / Exact / cuDNN Fast)",
+      "properties": {
+        "Node name for S&R": "MAGI2Sampler"
+      },
+      "widgets_values": [
+        42,
+        "fixed",
+        6,
+        "euler",
+        "magi2_shifted",
+        "Exact",
+        true,
+        8,
+        7.0,
+        3.0,
+        "cuDNN Fast",
+        30.0,
+        0,
+        false,
+        "Flash H8"
+      ]
+    },
+    {
+      "id": 5,
+      "type": "MAGI2Decode",
+      "pos": [
+        1640,
+        60
+      ],
+      "size": [
+        320,
+        230
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "MAGI2_SAMPLES",
+          "link": 3
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": null,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "slot_index": 0,
+          "links": [
+            4
+          ]
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "slot_index": 1,
+          "links": [
+            5
+          ]
+        },
+        {
+          "name": "fps",
+          "type": "FLOAT",
+          "slot_index": 2,
+          "links": [
+            6
+          ]
+        }
+      ],
+      "title": "MAGI-2 · Decode",
+      "properties": {
+        "Node name for S&R": "MAGI2Decode"
+      },
+      "widgets_values": [
+        "turbo_vae",
+        "ear_vae.pyt",
+        256,
+        "",
+        0
+      ]
+    },
+    {
+      "id": 6,
+      "type": "CreateVideo",
+      "pos": [
+        1860,
+        220
+      ],
+      "size": [
+        320,
+        170
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 4
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "shape": 7,
+          "link": 5
+        },
+        {
+          "name": "fps",
+          "type": "FLOAT",
+          "widget": {
+            "name": "fps"
+          },
+          "link": 6
+        },
+        {
+          "name": "bit_depth",
+          "type": "COMBO",
+          "widget": {
+            "name": "bit_depth"
+          },
+          "link": null
+        },
+        {
+          "name": "color_space",
+          "type": "COMBO",
+          "widget": {
+            "name": "color_space"
+          },
+          "link": null
+        },
+        {
+          "name": "chroma_subsampling",
+          "type": "COMBO",
+          "widget": {
+            "name": "chroma_subsampling"
+          },
+          "link": null
+        },
+        {
+          "name": "codec",
+          "type": "COMBO",
+          "widget": {
+            "name": "codec"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "VIDEO",
+          "type": "VIDEO",
+          "slot_index": 0,
+          "links": [
+            7
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CreateVideo"
+      },
+      "widgets_values": [
+        12.5,
+        "auto",
+        "sRGB",
+        "auto",
+        "none"
+      ]
+    },
+    {
+      "id": 7,
+      "type": "SaveVideo",
+      "pos": [
+        2080,
+        60
+      ],
+      "size": [
+        320,
+        330
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": 7
+        },
+        {
+          "name": "filename_prefix",
+          "type": "STRING",
+          "widget": {
+            "name": "filename_prefix"
+          },
+          "link": null
+        },
+        {
+          "name": "format",
+          "type": "COMFY_DYNAMICCOMBO_V3",
+          "widget": {
+            "name": "format"
+          },
+          "link": null
+        },
+        {
+          "name": "format.codec",
+          "type": "COMFY_DYNAMICCOMBO_V3",
+          "widget": {
+            "name": "format.codec"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "Node name for S&R": "SaveVideo"
+      },
+      "widgets_values": [
+        "video/MAGI-2/r2v_int4_convrot_fp8",
+        "mp4",
+        "auto"
+      ],
+      "widgets_values_named": {
+        "filename_prefix": "video/MAGI-2/r2v_int4_convrot_fp8",
+        "format": "mp4",
+        "format.codec": "auto"
+      }
+    },
+    {
+      "id": 8,
+      "type": "LoadImage",
+      "pos": [
+        40,
+        760
+      ],
+      "size": [
+        400,
+        320
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "slot_index": 0,
+          "links": [
+            8
+          ]
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "slot_index": 1,
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "example.png",
+        "image"
+      ],
+      "title": "参考图 1 (ref_1)"
+    },
+    {
+      "id": 9,
+      "type": "MAGI2W4A8ReferenceMedia",
+      "pos": [
+        360,
+        760
+      ],
+      "size": [
+        400,
+        290
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "prev_refs",
+          "type": "MAGI2_REF_SPEC",
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 8,
+          "shape": 7
+        },
+        {
+          "name": "image_2",
+          "type": "IMAGE",
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "image_3",
+          "type": "IMAGE",
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "image_4",
+          "type": "IMAGE",
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "link": null,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "references",
+          "type": "MAGI2_REF_SPEC",
+          "slot_index": 0,
+          "links": [
+            10
+          ]
+        }
+      ],
+      "title": "MAGI-2 · Reference Media (ref_1)",
+      "properties": {
+        "Node name for S&R": "MAGI2W4A8ReferenceMedia"
+      },
+      "widgets_values": [
+        "",
+        "",
+        "",
+        true
+      ],
+      "color": "#2c3f2f",
+      "bgcolor": "#1e2c21"
+    },
+    {
+      "id": 10,
+      "type": "MAGI2W4A8EncodeReferences",
+      "pos": [
+        760,
+        860
+      ],
+      "size": [
+        400,
+        140
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "references",
+          "type": "MAGI2_REF_SPEC",
+          "link": 12
+        }
+      ],
+      "outputs": [
+        {
+          "name": "ref_latents",
+          "type": "MAGI2_REF_LATENTS",
+          "slot_index": 0,
+          "links": [
+            13
+          ]
+        }
+      ],
+      "title": "MAGI-2 · Encode References (R2V)",
+      "properties": {
+        "Node name for S&R": "MAGI2W4A8EncodeReferences"
+      },
+      "widgets_values": [
+        "Wan2.2_VAE.pth",
+        "ear_vae.pyt",
+        ""
+      ],
+      "color": "#2c3f2f",
+      "bgcolor": "#1e2c21"
+    },
+    {
+      "id": 20,
+      "type": "MAGI2W4A8LoadLoRA",
+      "pos": [
+        40,
+        420
+      ],
+      "size": [
+        360,
+        150
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MAGI2_MODEL",
+          "link": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MAGI2_MODEL",
+          "slot_index": 0,
+          "links": [
+            2
+          ]
+        }
+      ],
+      "title": "MAGI-2 · Load LoRA (DMD2 v4 加速)",
+      "properties": {
+        "Node name for S&R": "MAGI2W4A8LoadLoRA"
+      },
+      "widgets_values": [
+        "magi2_dmd2_v4_4-6step_WIP_g0120.safetensors",
+        1.0,
+        "",
+        "auto"
+      ]
+    },
+    {
+      "id": 21,
+      "type": "LoadImage",
+      "pos": [
+        40,
+        1180
+      ],
+      "size": [
+        400,
+        320
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "slot_index": 0,
+          "links": [
+            9
+          ]
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "slot_index": 1,
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "ComfyUI_00008_.png",
+        "image"
+      ],
+      "title": "参考图 2 (ref_2)"
+    },
+    {
+      "id": 22,
+      "type": "MAGI2W4A8ReferenceMedia",
+      "pos": [
+        360,
+        1080
+      ],
+      "size": [
+        400,
+        290
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "prev_refs",
+          "type": "MAGI2_REF_SPEC",
+          "link": 10,
+          "shape": 7
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 9,
+          "shape": 7
+        },
+        {
+          "name": "image_2",
+          "type": "IMAGE",
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "image_3",
+          "type": "IMAGE",
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "image_4",
+          "type": "IMAGE",
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "link": null,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "references",
+          "type": "MAGI2_REF_SPEC",
+          "slot_index": 0,
+          "links": [
+            11,
+            12
+          ]
+        }
+      ],
+      "title": "MAGI-2 · Reference Media (ref_2)",
+      "properties": {
+        "Node name for S&R": "MAGI2W4A8ReferenceMedia"
+      },
+      "widgets_values": [
+        "",
+        "",
+        "",
+        true
+      ],
+      "color": "#2c3f2f",
+      "bgcolor": "#1e2c21"
+    },
+    {
+      "id": 30,
+      "type": "MarkdownNote",
+      "pos": [
+        40,
+        1480
+      ],
+      "size": [
+        1080,
+        320
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "properties": {},
+      "widgets_values": [
+        "**本机 INT4-ConvRot Fork · R2V 双参考工作流（基于 alisson r2v_low_vram.json）**\n\n- 模型：`MAGI-2-INT4-ConvRot`（自动双档驻留，480p 短片 100% 显存+内存驻留）；文本编码：本地 FP8 `text_encoder`（逐层 FP8→BF16 高精度编码）。\n- 采样：`speed_mode = Exact`（关闭跨步块缓存，避免额外占内存换页）、`attention_backend = cuDNN Fast`（无损精确注意力），默认 6 步 + DMD2 v4 LoRA。\n- 参考图：图 1 对应 `ref_1`，图 2 对应 `ref_2`（提示词里直接写 `ref_1`、`ref_2`；也可写 `@Image1`、`@Image2`）。默认填了 `input/` 里现成的两张图，直接换成你的参考图即可。\n- 想跑 480p 10s：把 `Empty Latent` 的 `seconds` 从 `5.0` 改成 `10.0` 即可（仍在全驻留档内）。想跑 720p 15s：把宽高调为 `1280 / 720`、`seconds` 改为 `15.0`，并把 `tile_size` 保持 `256`，Fork 会自动切到长片安全档。\n- 不用 LoRA 对比画质：右键 `Load LoRA` 节点选 **Bypass（忽略）**，把 Sampler 的 `steps` 改为 `16`。\n- 首次运行第 1 步会把 228 GB 权重灌进显存+内存（约 2 分钟），后续同会话任务复用热缓存、0 权重读盘。"
+      ]
+    }
+  ],
+  "links": [
+    [
+      1,
+      1,
+      0,
+      20,
+      0,
+      "MAGI2_MODEL"
+    ],
+    [
+      2,
+      20,
+      0,
+      4,
+      0,
+      "MAGI2_MODEL"
+    ],
+    [
+      3,
+      4,
+      0,
+      5,
+      0,
+      "MAGI2_SAMPLES"
+    ],
+    [
+      4,
+      5,
+      0,
+      6,
+      0,
+      "IMAGE"
+    ],
+    [
+      5,
+      5,
+      1,
+      6,
+      1,
+      "AUDIO"
+    ],
+    [
+      6,
+      5,
+      2,
+      6,
+      2,
+      "FLOAT"
+    ],
+    [
+      7,
+      6,
+      0,
+      7,
+      0,
+      "VIDEO"
+    ],
+    [
+      8,
+      8,
+      0,
+      9,
+      1,
+      "IMAGE"
+    ],
+    [
+      9,
+      21,
+      0,
+      22,
+      1,
+      "IMAGE"
+    ],
+    [
+      10,
+      9,
+      0,
+      22,
+      0,
+      "MAGI2_REF_SPEC"
+    ],
+    [
+      11,
+      22,
+      0,
+      2,
+      1,
+      "MAGI2_REF_SPEC"
+    ],
+    [
+      12,
+      22,
+      0,
+      10,
+      0,
+      "MAGI2_REF_SPEC"
+    ],
+    [
+      13,
+      10,
+      0,
+      4,
+      5,
+      "MAGI2_REF_LATENTS"
+    ],
+    [
+      14,
+      2,
+      0,
+      4,
+      1,
+      "MAGI2_COND"
+    ],
+    [
+      15,
+      3,
+      0,
+      4,
+      2,
+      "MAGI2_LATENT"
+    ]
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "模型与 LoRA（INT4-ConvRot + DMD2 v4）",
+      "bounding": [
+        20,
+        10,
+        380,
+        660
+      ],
+      "color": "#3f789e",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 2,
+      "title": "参考图 1 & 2 (ref_1 / ref_2)",
+      "bounding": [
+        20,
+        700,
+        700,
+        720
+      ],
+      "color": "#88A",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 3,
+      "title": "文本与参考编码 / 时长尺寸",
+      "bounding": [
+        740,
+        10,
+        400,
+        1060
+      ],
+      "color": "#6f5c8a",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 4,
+      "title": "采样与解码输出",
+      "bounding": [
+        1160,
+        10,
+        1320,
+        560
+      ],
+      "color": "#6a8a5f",
+      "font_size": 24,
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.9,
+      "offset": [
+        0,
+        0
+      ]
+    }
+  },
+  "version": 0.4
+}

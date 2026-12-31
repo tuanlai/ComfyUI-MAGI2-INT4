@@ -6,8 +6,8 @@ Find your card, then your RAM. The nodes read both by themselves, so in most cas
 
 | Card | 32 GB of RAM | 64 GB | 128 GB | 256 GB |
 | --- | --- | --- | --- | --- |
-| **12 to 16 GB** (RTX 4070, 4080, 5080) | QTIP-1.5-Mix | QTIP-1.5-Mix | QTIP 2-bit | QTIP 2-bit |
-| **24 GB** (RTX 3090, 4090) | QTIP-1.5-Mix | QTIP 2-bit | QTIP 2-bit | QTIP 2-bit |
+| **12 to 16 GB** (RTX 4070, 4080, 5080) | QTIP-1.5-Mix or Ternary | QTIP-1.5-Mix | QTIP 2-bit | QTIP 2-bit |
+| **24 GB** (RTX 3090, 4090) | QTIP-1.5-Mix or Ternary | QTIP 2-bit | QTIP 2-bit | QTIP 2-bit |
 | **32 GB** (RTX 5090) | QTIP-1.5-Mix | QTIP 2-bit | QTIP 2-bit | QTIP 2-bit or W4A8 |
 
 These are starting points; we tested the RTX 5090 most.
@@ -21,7 +21,7 @@ Commands, in the folder `ComfyUI/custom_nodes/MAGI-2-ComfyUI`:
 | W4A8, 256 GiB | `python download_models.py --quant w4a8` |
 | Ternary, 115 GiB | `python download_models.py --quant lf-ternary` |
 
-On a low-end PC, take QTIP-1.5-Mix. Ternary still works, but it is the larger download of the two and has less fine detail.
+Ternary is another choice for low-end PCs, with less fine detail. QTIP-1.5-Mix is the smaller download of the two.
 
 ## Why RAM matters
 
@@ -81,14 +81,6 @@ A hard disk or a network drive is too slow.
 PyTorch for Windows usually comes without FlashAttention. The nodes notice this and use another attention: the same result, with little memory, but slower. Nothing to set.
 
 Without Triton every step takes longer too. The console tells you if it is missing. Install it in the Python of your ComfyUI: `pip install triton-windows`. Read [its page](https://pypi.org/project/triton-windows/) first, because the version has to match your PyTorch.
-
-## AMD cards (experimental)
-
-The nodes start on AMD cards with the ROCm build of PyTorch. This was contributed by [patientx](https://github.com/alisson-anjos/MAGI-2-ComfyUI/pull/10) and tested on one card: an RX 6800 (16 GB) on Windows 10, with QTIP 1.5-Mix.
-
-- **RX 5000 and RX 6000:** the experts are computed with rocBLAS, because the faster kernels can close ComfyUI on these cards. Slower than on a similar NVIDIA card
-- **RX 7000 and RX 9000:** the faster kernels are used, but nobody has reported a test yet. If ComfyUI closes, set the environment variable `MAGI2_ROCM_GEMM=rocblas`
-- **EntroPack:** not tested on AMD. Use a QTIP version
 
 ## Out of memory
 

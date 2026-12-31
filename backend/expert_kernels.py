@@ -8,8 +8,6 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from .rocm_guard import note_rocblas_gemm, skip_triton_bf16_gemm
-
 try:
     import triton
     import triton.language as tl
@@ -53,19 +51,8 @@ if triton is not None:
         tl.store(Out + token * stride + col, total.to(tl.bfloat16))
 
 
-def tiles(counts: list[int], rows: int, device: torch.device) -> Tensor | list[tuple[int, int, int]]:
+def tiles(counts: list[int], rows: int, device: torch.device) -> Tensor:
     """The tiles for ``counts[e]`` rows of each expert."""
-    if skip_triton_bf16_gemm(device):
-        # One CPU span per expert. A fine tile table would turn the rocBLAS path into one
-        # tiny GEMM per 32 or 64 rows.
-        spans: list[tuple[int, int, int]] = []
-        offset = 0
-        for expert, n in enumerate(counts):
-            n = int(n)
-            if n > 0:
-                spans.append((offset, offset + n, expert))
-                offset += n
-        return spans
     n = np.asarray(counts, dtype=np.int64)
     first = np.concatenate(([0], np.cumsum(n)[:-1]))
     each = -(-n // rows)
@@ -92,19 +79,6 @@ def gate_up(x: Tensor, w: Tensor, counts: list[int]) -> Tensor:
     """``swiglu(x @ w[expert].T)`` for BF16 rows sorted by expert; ``w`` is [experts, 2 F, K]."""
     rows, k = x.shape
     f = w.shape[1] // 2
-    if skip_triton_bf16_gemm(x.device):
-        # Same clamps as ``_swiglu``. rocBLAS in FP32: gfx10 has no safe BF16 Triton GEMM.
-        note_rocblas_gemm()
-        out, xf = x.new_empty(rows, f), x.float()
-        offset = 0
-        for expert, n in enumerate(counts):
-            if n <= 0:
-                continue
-            gate, up = torch.mm(xf[offset : offset + n], w[expert].float().t()).split(f, dim=1)
-            gate = gate.clamp(max=7.0)
-            out[offset : offset + n] = gate * torch.sigmoid(1.702 * gate) * (up.clamp(-7.0, 7.0) + 1.0)
-            offset += n
-        return out
     bm = 32 if rows <= len(counts) * 32 else 64
     table, out = tiles(counts, bm, x.device), x.new_empty(rows, f)
     _gate_up_kernel[(table.shape[0] * (f // 64),)](x, w, out, table, F=f, K=k, BM=bm, BN=64, BK=64, num_warps=4, num_stages=3)

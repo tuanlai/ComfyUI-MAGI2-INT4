@@ -1,6 +1,6 @@
 # MAGI-2 for ComfyUI
 
-Make video **with sound** with Sand.ai's 482B [MAGI-2](https://huggingface.co/sand-ai/MAGI-2) on a home PC. You need an NVIDIA card with 12 GB of VRAM or more, 32 GB of RAM or more, and an NVMe SSD with 150 GB free. AMD cards are [experimental](docs/YOUR_PC.md#amd-cards-experimental).
+Make video **with sound** with Sand.ai's 482B [MAGI-2](https://huggingface.co/sand-ai/MAGI-2) on a home PC. You need an NVIDIA card with 12 GB of VRAM or more, 32 GB of RAM or more, and an NVMe SSD with 150 GB free.
 
 <p align="center">
   <a href="https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/main/samples/granny_720p_6_steps.mp4"><img src="assets/samples/granny_720p.jpg" width="85%" alt="An elderly woman in a yellow raincoat on a skateboard, with a small white dog" /></a><br />
@@ -31,59 +31,22 @@ Other cards and 32, 64, 128 or 256 GB of RAM, with our times: [Your PC](docs/YOU
 
 **One single file instead of a folder with many parts?** Add `--format single` to the command (not for Ternary).
 
-**Using EntroPack models (`entropack_*`)?** Run this once first — it auto-detects CUDA 12.x vs 13.x and never modifies `torch`:
-
-```bash
-python install_entropack.py
-```
-
-*(What it installs: `numpy>=1.23`, `dahuffman>=0.4`, `cupy-cuda12x<14` for CUDA 12.x or `cupy-cuda13x>=14` for CUDA 13.x, and `entropack` with `--no-deps`. You do **not** need this for QTIP, W4A8 or Ternary. See [docs/ENTROPACK.md](docs/ENTROPACK.md).)*
-
-> **EntroPack 1.7b: generate at 720p or larger** (`1280×720`, or `720×1280` for portrait). Below that, this version shows many artifacts.
-
 The model on another SSD: add `--dir D:/magi2`. Details in the [setup guide](SETUP_GUIDE.md).
 
 **3. Make a video.** Restart ComfyUI, drag [`t2v_clean.json`](examples/t2v_clean.json) onto it, write your prompt and press Run.
 
-### 8 steps without a DMD LoRA
-
-**You can generate video with audio in 8 steps using the base MAGI-2 model. No DMD or DMD2 LoRA is required.** Update [MAGI-2-ComfyUI](https://github.com/alisson-anjos/MAGI-2-ComfyUI), restart ComfyUI and open the [text-to-video workflow](https://github.com/alisson-anjos/MAGI-2-ComfyUI/blob/main/examples/t2v_clean.json). In **MAGI-2 · Sampler**, use these settings.
-
-| Setting | Value |
-| --- | --- |
-| `sampler_name` | `unipc2_bh2_shifted` |
-| `scheduler` | `magi2_shifted` |
-| `steps` | `8` |
-| `video_shift` / `audio_shift` | `7` / `3` |
-| `speed_mode` / `grow` | `Exact` / `Off` |
-
-Leave the optional SAMPLER and SIGMAS inputs disconnected. The [UniPC method](https://arxiv.org/abs/2302.04867) is general. This **MAGI-2-specific implementation** uses second-order BH2 with the model's own schedules for video and audio. `unipc2_bh2_logsnr` is the same solver with a LogSNR schedule. ComfyUI's standard `uni_pc_bh2` uses a different schedule and solver configuration.
-
-> **The LogSNR schedule can cause ghosting:** doubled or smeared arms, legs and bodies, mostly in fast motion and with few steps. In our 720p fight scene (4 steps, DMD2 LoRA) both Euler and UniPC2 showed it with LogSNR, and neither did with the model's own schedule. The workflows now use that one: `unipc2_bh2_shifted` or `euler`, with `scheduler` on `magi2_shifted` (not `normal`).
-
-Our first 8-step test used the LogSNR schedule on an RTX 5090 with EntroPack 1.7b at 1280×720, 25 frames, 12.5 fps, seed 42. The run used eight model evaluations without LoRA, Spark, step reuse or a Refiner. Quality can vary with the scene and quantization.
-
 Not sure about the settings? In *MAGI-2 · Hardware Advisor*, on the left of every workflow, press **Apply to MAGI-2 Nodes**. It fills in what fits your PC.
-
-### Optional EntroPack mHC Cache
-
-For one clip with 8 or more steps, try **mHC Cache (EntroPack, experimental)** in `speed_mode`. Use `euler` or UniPC2 BH2, turn Grow off and disconnect LoRAs. Our [mHC Cache experiments](docs/MHC_CACHE.md) showed 12.6% less sampling time in one 8-step comparison. Motion and fine detail can change. Exact remains the default.
 
 ## Workflows
 
 | I want to | Open |
 | --- | --- |
-| try UniPC2 + mHC Cache at 720p without a LoRA | [8-step workflow](examples/t2v_entropack_720p_unipc_mhc.json) · [API](examples/t2v_entropack_720p_unipc_mhc_api.json) |
 | make a video from text | [`t2v_clean.json`](examples/t2v_clean.json) |
 | make it faster, in 6 steps | [`t2v_dmd2_6step_clean.json`](examples/t2v_dmd2_6step_clean.json) and [the LoRA](DISTILL_LORAS.md) |
 | start from my picture | [`i2v_low_vram.json`](examples/i2v_low_vram.json) |
 | use people or things from my pictures | [`r2v_low_vram.json`](examples/r2v_low_vram.json) |
 | make a video for my own voice or music | [`t2v_your_sound.json`](examples/t2v_your_sound.json) |
-| make a clip larger and smoother after sampling | [`t2v_refiner.json`](examples/t2v_refiner.json) · [Refiner files](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/tree/main/magi2_refiner) · [Setup and LoRA](docs/NODES.md#refiner) |
 | make videos from several prompts at once | [`t2v_multi_prompt_batch.json`](examples/t2v_multi_prompt_batch.json) |
-| generate two seeds in one EntroPack pass | [Two-clip workflow](examples/t2v_entropack_batch2.json) · [RTX 4090 measurements](docs/BENCHMARKS.md#two-seeds-in-one-pass-on-an-rtx-4090) |
-| use EntroPack + Mixed-BPP Builder (6 steps) | [`t2v_entropack_builder_6step.json`](examples/t2v_entropack_builder_6step.json) *(run `python install_entropack.py` first)* |
-| fast 720p (`1280×720`, 10s, Spark 30% + EntroPack) | [`t2v_entropack_720p_spark.json`](examples/t2v_entropack_720p_spark.json) |
 
 Files that end in `_api.json` are for scripts, not for the ComfyUI window.
 
@@ -91,9 +54,9 @@ Files that end in `_api.json` are for scripts, not for the ComfyUI window.
 
 | | Size | Steps |
 | --- | --- | --- |
-| First tries | 640×352 | 8, or 6 with the LoRA |
-| Good quality | 896×512 | 8 |
-| Best detail, slowest | 1280×720 | 8 or more |
+| First tries | 640×352 | 16, or 6 with the LoRA |
+| Good quality | 896×512 | 16, or 8 with the LoRA |
+| Best detail, slowest | 1280×720 | 16, or 8 with the LoRA |
 
 The panel in the sampler shows the time before you start, once you have made a first video, and a moving preview after every step, so you can stop a video that goes wrong. Updated from an older version? Run `python download_models.py --preview` once for a sharp preview (44 MB).
 
@@ -118,7 +81,7 @@ Still stuck? [Open an issue](https://github.com/alisson-anjos/MAGI-2-ComfyUI/iss
 - [How to write prompts](docs/PROMPTS.md)
 - [Every node](docs/NODES.md) and [attention options](ATTENTION.md)
 - [Samples](SAMPLES.md) and [benchmarks](docs/BENCHMARKS.md)
-- Experiments: [attention](docs/ATTENTION_STUDY.md), [quantization](docs/QUANTIZATION_STUDY.md), and [EntroPack](docs/ENTROPACK.md) *(optional runtime: `python install_entropack.py`, never modifies `torch`)*
+- Experiments: [attention](docs/ATTENTION_STUDY.md) and [quantization](docs/QUANTIZATION_STUDY.md)
 - [Model files on Hugging Face](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI)
 
 ## License

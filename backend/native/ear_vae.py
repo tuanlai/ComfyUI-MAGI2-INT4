@@ -324,7 +324,19 @@ class AudioVAE:
         self.device = device
         self.vae = EAR_VAE()
         # Read on the host so the VAE leaves no transient allocation on the GPU before the transformer loads.
-        weights = os.path.join(model_dir, "pretrained_weight", "ear_vae_44k.pyt")
+        p = str(model_dir)
+        if os.path.isfile(p) and p.lower().endswith(".pyt"):
+            weights = p
+        else:
+            candidates = [
+                os.path.join(p, "pretrained_weight", "ear_vae_44k.pyt"),  # official release layout
+                os.path.join(p, "ear_vae_44k.pyt"),                      # flat folder layout
+                os.path.join(p, "ear_vae.pyt"),                          # renamed flat file
+                os.path.join(p, "magi2", "ear_vae.pyt"),                 # models root passed instead of magi2 subfolder
+                os.path.join(p, "magi2", "ear_vae_44k.pyt"),
+                os.path.join(os.path.dirname(p.rstrip("\\/")), "pretrained_weight", "ear_vae_44k.pyt"),
+            ]
+            weights = next((c for c in candidates if os.path.isfile(c)), candidates[0])
         self.vae.load_state_dict(torch.load(weights, map_location="cpu", weights_only=False))
         self.vae.to(device).eval().requires_grad_(False)
 

@@ -270,23 +270,6 @@ class _WinPinnedOwner:
         )
 
 
-FILL_FIRST = False
-_POPULATE_WRITE = 23  # madvise, Linux 5.14 and newer
-_TOUCH_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="magi2-touch")
-
-
-def _touch_pages(libc, ptr: int, size: int) -> None:
-    """Has the system create the pages of new memory, in several threads. Locking them afterwards is quick, while locking
-    memory without pages creates them in one thread (8 GB: 1.1 s against 4.7 s). An older system refuses: nothing is lost."""
-    part = max(64 << 20, -(-size // 8 // _ALIGN) * _ALIGN)
-    jobs = [
-        _TOUCH_POOL.submit(libc.madvise, ctypes.c_void_p(ptr + at), ctypes.c_size_t(min(part, size - at)), ctypes.c_int(_POPULATE_WRITE))
-        for at in range(0, size, part)
-    ]
-    for job in jobs:
-        job.result()
-
-
 def _alloc_exact_pinned_u8(nbytes: int, pin_memory: bool = True) -> torch.Tensor:
     """Allocate exact-size page-aligned pinned uint8 buffer without PyTorch 2.x power-of-2 bloat."""
     global _EXACT_PIN_WARNED
@@ -307,8 +290,6 @@ def _alloc_exact_pinned_u8(nbytes: int, pin_memory: bool = True) -> torch.Tensor
                 )
                 if ptr and ptr != _MMAP_MAP_FAILED:
                     ptr_int = int(ptr)
-                    if FILL_FIRST:
-                        _touch_pages(libc, ptr_int, alloc_bytes)
                     torch.cuda.current_device()
                     err = int(cudart.cudaHostRegister(ctypes.c_void_p(ptr_int), ctypes.c_size_t(alloc_bytes), 0))
                     if err == 0:
@@ -408,6 +389,9 @@ def _run_direct_jobs(jobs) -> None:
             raise
 
 
+_MMAP_KEEPALIVE: list = []
+
+
 class AlignedPinnedBuffer:
     """Reusable 4096-byte-aligned pinned CPU buffer for zero-copy ``O_DIRECT`` -> CUDA DMA."""
 
@@ -441,60 +425,6 @@ class AlignedPinnedBuffer:
         self.aligned = None
         self._raw = None
         self.capacity = 0
-
-
-class DirectFile:
-    """A file read without the page cache of the system, by several threads at once. Offsets, sizes and the memory must
-    be aligned to 4096 bytes. ``OSError`` where the system or the disk cannot do it."""
-
-    def __init__(self, path: Path) -> None:
-        self.path = str(path)
-        self._fd = -1
-        self._k32 = None
-        if hasattr(os, "O_DIRECT") and hasattr(os, "preadv"):
-            self._fd = os.open(self.path, os.O_RDONLY | os.O_DIRECT)
-            return
-        self._k32 = _load_win_kernel32()
-        if self._k32 is None:
-            raise OSError("no direct reads on this system")
-        # Windows runs the reads on one handle one after the other, so every thread has its own.
-        self._own = threading.local()
-        self._handles: list[int] = []
-        self._lock = threading.Lock()
-        self._handle()
-
-    def _handle(self) -> int:
-        h = getattr(self._own, "handle", None)
-        if h is None:
-            h = self._k32.CreateFileW(self.path, _WIN_GENERIC_READ, _WIN_FILE_SHARE_READ | _WIN_FILE_SHARE_WRITE, None,
-                                      _WIN_OPEN_EXISTING, _WIN_FILE_FLAG_NO_BUFFERING | _WIN_FILE_FLAG_RANDOM_ACCESS, None)
-            if not h or h == _WIN_INVALID_HANDLE:
-                raise OSError(f"CreateFileW(FILE_FLAG_NO_BUFFERING) failed for {self.path}")
-            self._own.handle = h
-            with self._lock:
-                self._handles.append(h)
-        return h
-
-    def read_into(self, view: memoryview, offset: int) -> int:
-        """Fill ``view`` from ``offset``. Returns the bytes read, fewer only at the end of the file."""
-        if self._k32 is None:
-            return os.preadv(self._fd, [view], offset)
-        h, got = ctypes.c_void_p(self._handle()), ctypes.c_uint32(0)
-        into = ctypes.addressof(ctypes.c_char.from_buffer(view))
-        if not self._k32.SetFilePointerEx(h, ctypes.c_int64(offset), None, 0) or not self._k32.ReadFile(
-                h, ctypes.c_void_p(into), ctypes.c_uint32(len(view)), ctypes.byref(got), None):
-            raise OSError(f"ReadFile failed in {self.path} at {offset}: error {ctypes.get_last_error()}")
-        return got.value
-
-    def close(self) -> None:
-        if self._fd >= 0:
-            os.close(self._fd)
-            self._fd = -1
-        if self._k32 is not None:
-            with self._lock:
-                for h in self._handles:
-                    self._k32.CloseHandle(ctypes.c_void_p(h))
-                self._handles.clear()
 
 
 class _SingleSafetensors:
@@ -598,13 +528,22 @@ class _SingleSafetensors:
     def has_direct_io(self) -> bool:
         return self._direct_fd >= 0 or self._win_direct
 
-    def close(self) -> None:
+    def close(self, keep_mmap: bool = False) -> None:
         self._close_win_handles()
         if self._direct_fd >= 0:
             os.close(self._direct_fd)
             self._direct_fd = -1
         if self._mm is not None:
-            self._mm.close()
+            if keep_mmap:
+                # Local fork persistent residency: cached zero-copy tensors may still point into this mmap.
+                # Unmapping with mmap.close() causes access violations on the next prompt. Keep the OS mapping
+                # alive (file-backed, no extra physical RAM commitment) while closing all file descriptors.
+                _MMAP_KEEPALIVE.append(self._mm)
+            else:
+                try:
+                    self._mm.close()
+                except Exception:
+                    _MMAP_KEEPALIVE.append(self._mm)
             self._mm = None
         if self._fd >= 0:
             os.close(self._fd)
@@ -883,6 +822,36 @@ class _SingleSafetensors:
         return t[0]
 
 
+# --- INT4-ConvRot (`convrot_w4a4`) native bridge (local fork) ---
+# convrot_w4a4 stores 4-bit two's-complement nibbles + one FP32 row scale (`weight_scale`).
+# Mapping it at the reader boundary to alisson's native `asym_w4a8_int8` contract:
+#   codebook = [-8..7], s_rel = 1.0, s_channel = original weight_scale
+# is bit-exact and lets every downstream Triton / comfy_kitchen kernel run unchanged.
+_CR4_GROUP_SIZE = 512  # divides every K in MAGI-2 INT4-ConvRot (512, 2048, 6144, 8192, 16384)
+_CR4_CODEBOOK = torch.tensor([float(i if i < 8 else i - 16) for i in range(16)], dtype=torch.float32)
+_CR4_ONES_LOCK = threading.Lock()
+_CR4_ONES_SHARED: dict[tuple[int, ...], torch.Tensor] = {}
+
+
+def _cr4_shared_ones(shape: tuple[int, ...]) -> torch.Tensor:
+    with _CR4_ONES_LOCK:
+        t = _CR4_ONES_SHARED.get(shape)
+        if t is None:
+            t = torch.ones(shape, dtype=torch.float32)
+            _CR4_ONES_SHARED[shape] = t
+        return t
+
+
+def _cr4_ones_in_aligned_buf(aligned_buf: "AlignedPinnedBuffer", shape: tuple[int, ...]) -> torch.Tensor:
+    nbytes = math.prod(shape) * 4
+    dst_u8 = aligned_buf.ensure(nbytes)[:nbytes]
+    if dst_u8.data_ptr() % 4 == 0:
+        dst = dst_u8.view(torch.float32).reshape(shape)
+        dst.fill_(1.0)
+        return dst
+    return _cr4_shared_ones(shape)
+
+
 class PreadSafetensors:
     """Unified zero-copy reader for either a single ``.safetensors`` file or a sharded directory.
 
@@ -934,6 +903,33 @@ class PreadSafetensors:
             self.data_start = self._single.data_start
             self.header = self._single.header
 
+        # INT4-ConvRot bridge bookkeeping (no-op for non-convrot_w4a4 checkpoints)
+        self._cr4_prefixes: set[str] = set()
+        self._cr4_scale_keys: set[str] = set()
+        self._cr4_qshape: dict[str, list[int]] = {}
+        for key in list(self._keys):
+            if not key.endswith(".comfy_quant"):
+                continue
+            try:
+                pfx = key[: -len(".comfy_quant")]
+                raw = self._shard_read_real(pfx + ".comfy_quant")
+                qmeta = json.loads(bytes(raw.tolist()))
+            except Exception:
+                continue
+            if isinstance(qmeta, dict) and qmeta.get("format") == "convrot_w4a4":
+                self._cr4_prefixes.add(pfx)
+                self._cr4_scale_keys.add(pfx + ".weight_scale")
+                self._cr4_qshape[pfx] = list(self._orig_tensor_info(pfx + ".weight")["shape"])
+        self._has_cr4 = bool(self._cr4_prefixes)
+        filtered = [k for k in self._keys if k not in self._cr4_scale_keys]
+        if self._has_cr4:
+            for pfx in sorted(self._cr4_prefixes):
+                for suf in (".weight_s_rel", ".weight_s_channel", ".weight_codebook"):
+                    vk = pfx + suf
+                    if vk not in filtered:
+                        filtered.append(vk)
+        self._filtered_keys = filtered
+
     @property
     def has_direct_io(self) -> bool:
         if not self._is_sharded:
@@ -958,13 +954,13 @@ class PreadSafetensors:
                     self._shards[fname] = shard
         return shard
 
-    def close(self) -> None:
+    def close(self, keep_mmap: bool = False) -> None:
         if self._single is not None:
-            self._single.close()
+            self._single.close(keep_mmap=keep_mmap)
             self._single = None
         with self._open_lock:
             for shard in self._shards.values():
-                shard.close()
+                shard.close(keep_mmap=keep_mmap)
             self._shards.clear()
 
     def __enter__(self) -> "PreadSafetensors":
@@ -973,24 +969,83 @@ class PreadSafetensors:
     def __exit__(self, *args) -> None:
         self.close()
 
+    # ---- Internal helpers (INT4-ConvRot bridge) ----
+    def _orig_tensor_info(self, name: str) -> dict:
+        if not self._is_sharded:
+            return self._header_cache[name]
+        return self._get_shard(name).header[name]
+
+    def _shard_read_real(self, name: str) -> torch.Tensor:
+        """Read a tensor from its real file entry, bypassing virtual-name mapping."""
+        if self._is_sharded:
+            return self._get_shard(name).read_tensor(name, "cpu")
+        return self._single.read_tensor(name, "cpu")
+
+    def _cr4_virt(self, name: str) -> tuple[str, str] | None:
+        if not self._has_cr4:
+            return None
+        for suf, kind in ((".weight_s_rel", "sr"), (".weight_s_channel", "sc"), (".weight_codebook", "cb")):
+            if name.endswith(suf):
+                pfx = name[: -len(suf)]
+                if pfx in self._cr4_prefixes:
+                    return kind, pfx
+        return None
+
     def keys(self) -> list[str]:
-        return list(self._keys)
+        return list(self._filtered_keys) if self._has_cr4 else list(self._keys)
 
     def __contains__(self, key: str) -> bool:
+        if self._has_cr4:
+            if key in self._cr4_scale_keys:
+                return False
+            if self._cr4_virt(key) is not None:
+                return True
         if self._is_sharded:
             return key in self._weight_map
         return key in self._header_cache
 
     def tensor_info(self, name: str) -> dict:
-        if not self._is_sharded:
-            return self._header_cache[name]
-        return self._get_shard(name).header[name]
+        v = self._cr4_virt(name)
+        if v is not None:
+            kind, pfx = v
+            if kind == "sr":
+                qs = self._cr4_qshape[pfx]
+                K = qs[-1] * 2
+                shape = [*qs[:-1], K // _CR4_GROUP_SIZE]
+                return {"dtype": "F32", "shape": shape, "data_offsets": [0, math.prod(shape) * 4]}
+            if kind == "sc":
+                return self._orig_tensor_info(pfx + ".weight_scale")
+            return {"dtype": "F32", "shape": [16], "data_offsets": [0, 64]}
+        return self._orig_tensor_info(name)
 
     def read_tensor(self, name: str, device: torch.device | str = "cpu") -> torch.Tensor:
+        v = self._cr4_virt(name)
+        if v is not None:
+            kind, pfx = v
+            if kind == "sr":
+                t = _cr4_shared_ones(tuple(self.tensor_info(name)["shape"]))
+                return t if torch.device(device).type == "cpu" else t.to(device)
+            if kind == "sc":
+                t = self._get_shard(pfx + ".weight_scale").read_tensor(pfx + ".weight_scale", device)
+                return t
+            return _CR4_CODEBOOK.to(device)
         return self._get_shard(name).read_tensor(name, device)
 
     def read_tensor_direct(self, name: str, aligned_buf: AlignedPinnedBuffer | None = None) -> torch.Tensor:
         """Read full tensor via 8-thread O_DIRECT (bypasses OS page cache) when available."""
+        v = self._cr4_virt(name)
+        if v is not None:
+            kind, _ = v
+            if kind == "sr":
+                shape = tuple(self.tensor_info(name)["shape"])
+                if aligned_buf is not None:
+                    return _cr4_ones_in_aligned_buf(aligned_buf, shape)
+                return _cr4_shared_ones(shape)
+            if kind == "sc":
+                return self._get_shard(name[:-len(".weight_s_channel")] + ".weight_scale").read_tensor_direct(
+                    name[:-len(".weight_s_channel")] + ".weight_scale", aligned_buf=aligned_buf
+                )
+            return _CR4_CODEBOOK.clone()
         return self._get_shard(name).read_tensor_direct(name, aligned_buf=aligned_buf)
 
     def read_slice0_range(
@@ -1002,6 +1057,23 @@ class PreadSafetensors:
         out: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Read contiguous dim-0 slice ``tensor[start:end]`` directly into optional ``out`` buffer."""
+        v = self._cr4_virt(name)
+        if v is not None:
+            kind, pfx = v
+            if kind == "sr":
+                shape = tuple([end - start, *self.tensor_info(name)["shape"][1:]])
+                if out is not None:
+                    out.fill_(1.0)
+                    return out
+                return torch.ones(shape, dtype=torch.float32, device=device)
+            if kind == "sc":
+                real = pfx + ".weight_scale"
+                return self._get_shard(real).read_slice0_range(real, start, end, device=device, out=out)
+            t = _CR4_CODEBOOK[start:end].clone().to(device)
+            if out is not None:
+                out.copy_(t)
+                return out
+            return t
         return self._get_shard(name).read_slice0_range(name, start, end, device=device, out=out)
 
     def read_slice0_range_direct(
@@ -1012,13 +1084,49 @@ class PreadSafetensors:
         aligned_buf: AlignedPinnedBuffer,
     ) -> torch.Tensor:
         """Zero-copy 12-thread O_DIRECT read of ``tensor[start:end]`` into a reusable aligned pinned buffer."""
-        return self._get_shard(name).read_slice0_range_direct(name, start, end, aligned_buf)
+        return self.read_slice0_batch_direct([(name, start, end, aligned_buf)])[0]
 
     def read_slice0_batch_direct(
         self,
         requests: list[tuple[str, int, int, AlignedPinnedBuffer]],
     ) -> list[torch.Tensor]:
         """Batch-read multiple ``tensor[start:end]`` slices in ONE O_DIRECT thread-pool submission."""
+        if self._has_cr4 and requests:
+            results: list[torch.Tensor | None] = [None] * len(requests)
+            mapped: list[tuple[int, tuple[str, int, int, AlignedPinnedBuffer]]] = []
+            deferred: list[tuple[int, str, int, int, AlignedPinnedBuffer]] = []
+            for i, (name, s, e, abuf) in enumerate(requests):
+                v = self._cr4_virt(name)
+                if v is None:
+                    mapped.append((i, (name, s, e, abuf)))
+                elif v[0] == "sc":
+                    real = v[1] + ".weight_scale"
+                    mapped.append((i, (real, s, e, abuf)))
+                else:
+                    deferred.append((i, v[0], s, e, abuf))
+            if mapped:
+                # Real-file reads (batch with the original O_DIRECT pipeline when sharded)
+                if not self._is_sharded:
+                    real_out = self._single.read_slice0_batch_direct([r for _, r in mapped])
+                    for (orig_i, _), t in zip(mapped, real_out):
+                        results[orig_i] = t
+                else:
+                    by_shard: dict[_SingleSafetensors, list[tuple[int, tuple[str, int, int, AlignedPinnedBuffer]]]] = {}
+                    for i, req in mapped:
+                        shard = self._get_shard(req[0])
+                        by_shard.setdefault(shard, []).append((i, req))
+                    for shard, items in by_shard.items():
+                        sub_res = shard.read_slice0_batch_direct([r for _, r in items])
+                        for (orig_i, _), t in zip(items, sub_res):
+                            results[orig_i] = t
+            for i, kind, s, e, abuf in deferred:
+                if kind == "sr":
+                    shape = (e - s, *self._cr4_qshape_for_buf(requests[i][0]))
+                    results[i] = _cr4_ones_in_aligned_buf(abuf, shape)
+                else:
+                    results[i] = _CR4_CODEBOOK[s:e].clone()
+            return [r for r in results if r is not None]
+
         if not self._is_sharded:
             assert self._single is not None
             return self._single.read_slice0_batch_direct(requests)
@@ -1034,12 +1142,31 @@ class PreadSafetensors:
                 results[orig_i] = t
         return [r for r in results if r is not None]
 
+    def _cr4_qshape_for_buf(self, name: str) -> list[int]:
+        v = self._cr4_virt(name)
+        assert v is not None and v[0] == "sr"
+        info_shape = self.tensor_info(name)["shape"]
+        return list(info_shape[1:])
+
     def read_slice0(self, name: str, idx: int, device: torch.device | str = "cpu") -> torch.Tensor:
         """Read ``tensor[idx]`` directly without loading the full dim-0 bank."""
+        if self._cr4_virt(name) is not None:
+            return self.read_slice0_range(name, idx, idx + 1, device=device)[0]
         return self._get_shard(name).read_slice0(name, idx, device)
 
     def read_quant_marker(self, prefix: str) -> dict | None:
         key = f"{prefix}.comfy_quant"
+        if prefix in self._cr4_prefixes:
+            m = json.loads(bytes(self._get_shard(key).read_tensor(key, "cpu").tolist()))
+            out = {
+                "format": "asym_w4a8_int8",
+                "convrot": True,
+                "convrot_groupsize": int(m.get("convrot_groupsize", 256)),
+                "group_size": _CR4_GROUP_SIZE,
+            }
+            if "num_experts" in m:
+                out["num_experts"] = m["num_experts"]
+            return out
         if key not in self:
             return None
         return json.loads(bytes(self.read_tensor(key, "cpu").tolist()))

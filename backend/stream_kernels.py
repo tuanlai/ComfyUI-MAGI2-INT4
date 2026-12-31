@@ -9,8 +9,6 @@ from __future__ import annotations
 import torch
 from torch import Tensor
 
-from .rocm_guard import skip_triton_bf16_gemm
-
 try:
     import triton
     import triton.language as tl
@@ -79,7 +77,7 @@ if triton is not None:
 
 
 def usable(s: Tensor, *others: Tensor) -> bool:
-    return (ON and triton is not None and not skip_triton_bf16_gemm(s.device) and s.is_cuda and not torch.is_grad_enabled() and s.dtype == torch.bfloat16 and s.ndim == 3 and s.shape[1] == N
+    return (ON and triton is not None and s.is_cuda and not torch.is_grad_enabled() and s.dtype == torch.bfloat16 and s.ndim == 3 and s.shape[1] == N
             and s.shape[2] % 256 == 0 and all(t.device == s.device and t.is_contiguous() for t in (s, *others)))
 
 

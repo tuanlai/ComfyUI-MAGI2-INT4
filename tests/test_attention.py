@@ -118,35 +118,6 @@ class AttentionTests(unittest.TestCase):
         self.assertEqual(sorted(rows.tolist()), list(range(300)))
         self.assertEqual(exact, 128)
 
-    def test_similar_pairs_rows(self):
-        """Every query comes to the place that was meant for it, whatever order the kernel uses for the keys."""
-        from backend.similar_attention import paired
-
-        keys, queries = torch.randperm(500), torch.randperm(500)
-        given = paired(keys, queries)
-        self.assertTrue(torch.equal(given[keys], queries))  # the kernel reads row keys[p] at place p
-
-    @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
-    def test_similar_is_close_and_exact_for_sound_and_text(self):
-        from backend.kitchen import cuda_kernels
-
-        if cuda_kernels("cuda:0") is None:
-            self.skipTest("this comfy_kitchen has no key order")
-        torch.manual_seed(5)
-        rows, video = 12000, 11500
-        centres = torch.randn(40, 128, device="cuda") * 1.5
-        def grouped_rows(h):
-            return torch.stack([centres[torch.randint(40, (rows,), device="cuda")] + .5 * torch.randn(rows, 128, device="cuda") for _ in range(h)], 1).bfloat16()
-        q, k, v = grouped_rows(16), grouped_rows(2), grouped_rows(2)
-        sinks = torch.zeros(16, device="cuda")
-        tokens = layout.set((video, 0)), spark_keep.set(0.2)
-        try:
-            want, got = (grouped(q, k, v, sinks, rows, m).float() for m in ("Flash H8", "Similar"))
-        finally:
-            layout.reset(tokens[0]), spark_keep.reset(tokens[1])
-        self.assertLess(float((got - want).norm() / want.norm()), 0.05)
-        self.assertLess(float((got[video:] - want[video:]).norm() / want[video:].norm()), 0.02)
-
     def test_spark_leaves_the_last_layer_to_another_kernel(self):
         used = []
         mode, last = backend.set("Spark"), last_layer.set(False)

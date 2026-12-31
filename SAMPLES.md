@@ -2,57 +2,6 @@
 
 Made with the [ComfyUI nodes](https://github.com/alisson-anjos/MAGI-2-ComfyUI). Picture and sound come from the model in one run, so turn the sound on.
 
-## Side-by-side comparisons (PC RAM & cross-GPU)
-
-Measured with the v3 LoRA (`8 steps`, `896×512 → 1920×1088 @ 25 fps` with Refiner where noted). Click any thumbnail to play the video from Hugging Face.
-
-### Actual 64 GB PC (`41.8–50.0 GB RAM`, RTX 5090): EntroPack mix vs QTIP 2-bit
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <a href="https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/main/samples/compare_pc64_ep128_vs_qtip_sign.mp4"><img src="assets/samples/compare_pc64_sign.jpg" width="100%" alt="Play compare_pc64_ep128_vs_qtip_sign.mp4" /></a><br />
-      Neon sign — EntroPack renders single clean text; QTIP duplicates it
-    </td>
-    <td align="center" width="50%">
-      <a href="https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/main/samples/compare_pc64_ep128_vs_qtip_face.mp4"><img src="assets/samples/compare_pc64_face.jpg" width="100%" alt="Play compare_pc64_ep128_vs_qtip_face.mp4" /></a><br />
-      Close-up face (45–50 GB RAM, same seed)
-    </td>
-  </tr>
-</table>
-
-### 3-way 1088p Refined (`3090 QTIP-1.5` vs `4090 EP 2b 96G PC Grow+WanVAE` vs `5090 EP 2.3b`)
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <a href="https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/main/samples/compare_3way_refined_3090_4090_5090_dialogue_cafe.mp4"><img src="assets/samples/compare_3way_dialogue_cafe.jpg" width="100%" alt="Play compare_3way_refined_3090_4090_5090_dialogue_cafe.mp4" /></a><br />
-      Dialogue cafe (1920×1088 @ 25 fps, stereo speech)
-    </td>
-    <td align="center" width="50%">
-      <a href="https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/main/samples/compare_3way_refined_3090_4090_5090_action_rally.mp4"><img src="assets/samples/compare_3way_action_rally.jpg" width="100%" alt="Play compare_3way_refined_3090_4090_5090_action_rally.mp4" /></a><br />
-      Action rally (fast motion across 3 GPUs)
-    </td>
-  </tr>
-</table>
-
-### Base (`896×512 @ 12.5 fps`) vs Refiner (`1920×1088 @ 25 fps`)
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <a href="https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/main/samples/compare_4090_2b_96gPC_grow_wanvae_base_vs_refined_dialogue_cafe.mp4"><img src="assets/samples/compare_4090_96g_grow_wanvae.jpg" width="100%" alt="Play compare_4090_2b_96gPC_grow_wanvae_base_vs_refined_dialogue_cafe.mp4" /></a><br />
-      RTX 4090 · 2b · 96 GB PC · Grow + Wan2.2_VAE (zero ghosting)
-    </td>
-    <td align="center" width="50%">
-      <a href="https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/main/samples/compare_3090_qtip15mix_base_vs_refined_action_rally.mp4"><img src="assets/samples/compare_3090_qtip15mix_rally.jpg" width="100%" alt="Play compare_3090_qtip15mix_base_vs_refined_action_rally.mp4" /></a><br />
-      RTX 3090 · QTIP-1.5-Mix (11.3 GiB base / 10.1 GiB refiner VRAM)
-    </td>
-  </tr>
-</table>
-
-More numbers in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
-
 ## 1280×720 in 6 steps
 
 QTIP 2-bit with the [6-step LoRA](DISTILL_LORAS.md), RTX 5090.

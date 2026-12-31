@@ -1,10 +1,10 @@
 [project]
 name = "magi-2-comfyui"
-version = "0.2.12"
-description = "Run MAGI-2, a 482B video and sound model, on one consumer card: 2-bit weights streamed from RAM and SSD."
+version = "0.1.0"
+description = "Low-VRAM ComfyUI custom nodes for 482B MAGI-2 (QTIP 2-bit and W4A8) + Qwen3.5-27B W4A8 (<=32 GB VRAM, single-file & sharded NVMe streaming, Triton grouped MoE)."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { file = "LICENSE" }
+license = { text = "MAGI Model Community License (Non-Commercial)" }
 dependencies = [
     "comfy-kitchen>=0.2.42",
     "transformers>=5.17.0",
@@ -25,5 +25,5 @@ LatentFlow = "https://github.com/alisson-anjos/LatentFlow"
 
 [tool.comfy]
 PublisherId = "alisson-anjos"
-DisplayName = "MAGI-2 ComfyUI"
+DisplayName = "MAGI-2 ComfyUI (Low-VRAM <=32GB)"
 Icon = ""

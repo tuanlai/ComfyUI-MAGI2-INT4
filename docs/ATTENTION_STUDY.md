@@ -116,7 +116,7 @@ Then we ran it in the INT8 kernel, with 3 directions, and counted sorting, summa
 
 [C2S](https://arxiv.org/abs/2612.10446) also lowers the resolution in time. We made steps 2 to 4 of 8 with half of the latent frames, for a 30 s video at 720×512. The total fell from 339 to 313 s, but the moving background became blurred and the palm trees doubled. Rejected. One video, one seed.
 
-## Asking the model's own gates
+## Asking the model's own gates (work in progress)
 
 MAGI-2 multiplies the output of each of its 64 attention heads by a gate, one number per token and head. The gates come from the input, so they are known **before** the attention runs. We measured them in a real clip:
 
@@ -143,30 +143,7 @@ This version gives every block of 64 queries its own number of key blocks, which
 | 3 | 3.4% / 147 ms | 2.1% / 149 ms |
 | 33 | 5.5% / 147 ms | 4.9% / 148 ms |
 
-Budgets per head are not new. [HEART](https://arxiv.org/abs/2605.14513) and [Astra-Attn](https://arxiv.org/abs/2612.40216) also give each head its own, from a calibration or from a dense step. What we did not find in a first search is a method that takes the budget from the model's own output gates, which need neither. The table above is from one prompt.
-
-### The whole model, not one layer
-
-The same input goes through all 40 layers again with another attention, and the output of the model is compared with exact attention. Two scenes, step 7 of 8, 720x512, 5 seconds:
-
-| Reads | Bike: same budget | Bike: gates per head | Bike: gates, heads and layers | Market: same budget | Market: gates per head | Market: gates, heads and layers |
-|---|---:|---:|---:|---:|---:|---:|
-| 5% | 12.3% | 11.1% | 10.9% | 14.3% | 13.2% | 13.0% |
-| 10% | 8.7% | 7.4% | 7.7% | 10.9% | 10.0% | 9.4% |
-| 20% | 6.4% | 5.8% | 5.2% | 7.6% | 7.4% | 7.3% |
-| 40% | 4.8% | 4.1% | 4.2% | 5.8% | 6.0% | 5.6% |
-
-"Heads and layers" lets all layers share one budget too, with a weak weight from the gates around the attention.
-
-**Two attentions that skip nothing (Default and Flash H8) already differ by 3.8% in the bike scene and 5.1% in the market.** Reading 40% is close to that floor. So the gain is real but small in the whole model: 18% less error at 20% in the bike scene, and only 4% in the market. The large gain in single layers does not carry over.
-
-Reading more in the early layers did not help. One layer at a time at 10%, an error in layers 0 to 12 changes the output by 2 to 5%, and in layers 28 to 38 by about 1%. A budget that follows this was no better than the gates (5.7% against 5.2%, bike, reading 20%).
-
-### Whole videos
-
-Three scenes of 5 seconds, compared with exact attention. PSNR of the finished video cannot rank these methods: Flash H8, which is exact, gets 20.5 (horses) and 23.7 (market), and the versions that skip blocks get 18.7 to 24.1. By eye, the six market videos have the same quality. In the horses scene, 20% with gates kept the layout of the exact video. 40% with the same budget doubled a lighthouse in the background, and with Flash H8 the lighthouse faded in from nothing. So this kind of background fault also appears **without** sparse attention.
-
-One 30-second video (bike, 720x512), 20% with gates over the whole video: 338 s against 339 s for 40% with a 4-second window in the full-size steps, so no faster (the eight steps alone: 258 s against 267 s). An earlier version of this page said 311 s; that run had the text already encoded. The palm trees in the background were sharper and did not double in the two parts we checked. One scene and one seed. In 5-second videos sparse attention saves almost nothing (157 to 161 s against 159 to 165 s): there the time goes to loading the experts.
+Budgets per head are not new. [HEART](https://arxiv.org/abs/2605.14513) and [Astra-Attn](https://arxiv.org/abs/2612.40216) also give each head its own, from a calibration or from a dense step. What we did not find in a first search is a method that takes the budget from the model's own output gates, which need neither. The data are from one prompt, and the comparison of whole videos is still running.
 
 ## Ideas that failed on the way
 
@@ -176,43 +153,12 @@ One 30-second video (bike, 720x512), 20% with gates over the whole video: 338 s 
 | Reuse the output of the experts from the last step | With 8 steps the output changes by 51 to 118% from one step to the next. Reusing only the easiest 30% of the tokens: 19 to 52% error |
 | Reuse the attention plan (order and blocks) of the last step | Layer 33, reading 20%: 13.9% error, against 5.5% with a fresh plan |
 | Take the plan from the small draft | 13 to 33% error, reading 20% |
-| More budget for the early layers | No better than the gates, see above |
 | Summaries in several sizes (64, 16 and 4 tokens) | About the same error for the same cost as one size |
-
-## Similar with EntroPack
-
-One video at 896×512, 65 frames, 8 steps, EntroPack mix 160 GB, RTX 5090: the exact steps take 23 s and the four `Similar` steps about 19 s. At this size the weights and the experts take most of the time, so a faster attention helps less than in long videos.
-
-## Reading the experts from the disk
-
-EntroPack 1.7b (105 GB) on a PC with an RTX 5090 and 78 GB of RAM: 17 GB on the card, 30 GB in RAM, 58 GB read in every step. 640x352, 4 seconds, 6 steps with the DMD2 LoRA. The SSD gives 4.8 GB/s, and only 1.9 GB/s after some minutes of heavy reading, so it rested before every run.
-
-**What helped (0.2.10), without changing any calculation:**
-
-| | Step 1 | Later steps | Whole video | RAM |
-|---|---|---|---|---|
-| 0.2.9 | 40.6 s | 18.0 s | 135 s | 42 GB |
-| 0.2.10 | 39.5 s | 14.0 to 14.9 s | 116 s | 36 GB |
-
-- The experts that stay on the card were all from the first layers. The disk had nothing to do in the first fifth of a step, and the card waited later. They are now spread over the model: 17.8 to 16.0 s.
-- From the second step on, 48 slabs are read ahead instead of 16: together with the change above, 14.2 s. In the first step the longer queue was slower, so it stays at 16 there.
-- The buffers a slab passes through were as large as the largest slab of the model (430 MB) instead of the largest expert slab (29 MB). This took about 7 GB of RAM. The time of 0.2.9 in the table was measured with this already fixed.
-- With an instant disk (simulated) a step takes 11 s. That is the limit for anything that only changes the reading.
-
-**What did not help: reading single experts, and leaving out those of little weight.** The model file stays whole; experts are only left on the disk for a step.
-
-| Idea | Result |
-|---|---|
-| Read only the experts that some token asks for | 56 GB instead of 58 GB per step, as nearly every expert is asked for by some token. 21 s per step: many small reads also slow down Python |
-| Leave out experts with 2% of the picture's weight; their tokens take the next best expert in memory, sound and text stay exact | 46 GB per step, but still 18 s. With one seed the sign read "FRERCH BREAD" in both runs, and "FRESH BREAD" in both runs without the rule. One of the two also had an orange glow on the bread |
-| Swap picks under 20% of a token's weight | One letter of the sign was bent. Later runs without any swap also got the sign wrong, so this may be chance |
-| Move 30% of the weight or more | Blocky picture and ghost hands. At 49% the video is destroyed |
-
-The same video made twice differs by about 22.5 dB, so PSNR cannot show small damage here. These are few videos, and one PC with a fast SSD.
 
 ## Next
 
-- 30-second videos of two more scenes.
-- Three levels: important blocks in INT8, blocks of little weight in 4 bits, the rest as summaries.
-- Lower the fixed cost of the kernel: with 138,000 tokens, 64 heads need about 87 ms before most blocks are read.
-- Short videos: the wait for the experts, not the attention.
+- Compare whole videos with the shared budget.
+- See whether the layers can share a budget in the same way.
+- Try three levels: important blocks in INT8, blocks of little weight in 4 bits, the rest as summaries.
+- Lower the fixed cost of the kernel, which is about 4 ms at 79,000 tokens before most blocks are read.
+- Compare whole videos. A low error in one layer does not prove a good video.

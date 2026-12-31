@@ -8,11 +8,11 @@ import time
 from pathlib import Path
 
 DEFAULTS = {
-    "model": "qtip_2bit_sharded",
+    "model": "MAGI-2-INT4-ConvRot",
     "progressive_experts": "Auto",
-    "text_encoder": "qwen3.5_27b_w4a8_int.safetensors",
+    "text_encoder": "text_encoder",
     "video_decoder": "turbo_vae",
-    "audio_decoder": "ear_vae",
+    "audio_decoder": "ear_vae.pyt",
     "vae": "Wan2.2_VAE.pth",
     "lora": "No LoRA found in models/loras",
 }
@@ -86,7 +86,7 @@ def _folder_roots(categories: tuple[str, ...]) -> list[Path]:
 
 def _is_magi_name(name: str) -> bool:
     low = name.lower()
-    return "magi" in low or low.startswith(("qtip_", "lf_progressive", "lf_experts", "w4a8_sharded", "entropack_"))
+    return "magi" in low or low.startswith(("qtip_", "lf_progressive", "lf_experts", "w4a8_sharded"))
 
 
 def _look_into(folder: Path) -> tuple[bool, list[Path]]:
@@ -152,8 +152,8 @@ def _is_lora_name(name: str) -> bool:
     return (
         low.endswith(".safetensors")
         and low not in ("audio_latent_stats.safetensors", *TINY_DECODERS)
-        and "refiner" not in low  # chosen in the Refiner node
-        and not low.startswith(("qwen", "magi2_qtip", "magi2_w4a8", "magi2_lf_non_moe", "entropack_"))
+        and "refiner" not in low  # chosen in the Refiner node, never as a base-model LoRA
+        and not low.startswith(("qwen", "magi2_qtip", "magi2_w4a8", "magi2_lf_non_moe"))
     )
 
 
@@ -194,7 +194,7 @@ def _is_asset(kind: str, child: Path) -> bool:
             ok = True
     elif kind == "video_decoder":
         ok = child.is_dir() and (child / "config.json").is_file() and (child / "model.safetensors").is_file()
-        ok = ok or (child.is_file() and child.suffix.lower() == ".pth" and "wan2.2" in child.name.lower())  # the full decoder
+        ok = ok or (child.is_file() and child.suffix.lower() == ".pth" and "wan2.2" in child.name.lower())
     elif kind == "audio_decoder":
         ok = (child.is_file() and child.suffix.lower() == ".pyt") or (
             child.is_dir() and (child / "pretrained_weight" / "ear_vae_44k.pyt").is_file()
@@ -273,7 +273,7 @@ def discover_models(kind: str) -> dict[str, Path]:
                 ok = _is_asset(kind, child)
             except OSError:  # unreadable entry, e.g. lost+found at the root of an ext4 disk
                 continue
-            if ok and not (kind == "model" and "refiner" in child.name.lower()):  # chosen in the Refiner node
+            if ok and not (kind == "model" and "refiner" in child.name.lower()):
                 result.setdefault(child.name, child)
             if kind == "model":
                 try:
@@ -305,7 +305,7 @@ def choices_for(kind: str) -> list[str]:
     names = [*discover_models(kind), *(_comfy_loras() if kind == "lora" else ())]
     options = sorted(dict.fromkeys(names), key=lambda s: (s != preferred, s.casefold()))
     if kind == "text_encoder":
-        return list(dict.fromkeys(["auto", *options, preferred]))
+        return list(dict.fromkeys([preferred, *options, "auto"]))
     if kind == "progressive_experts":
         return list(dict.fromkeys(["Auto", "Off", *options]))
     return options or [preferred]
@@ -436,6 +436,10 @@ def find_audio_stats(model_path: Path, code_dir: Path, override: str = "") -> Pa
         candidates.append(model_path.parent.parent / "audio_latent_stats.safetensors")
     for root in [*_folder_roots(("diffusion_models", "vae", "magi2")), *_found_folders()]:
         candidates.append(root / "audio_latent_stats.safetensors")
+        try:
+            candidates.extend(sorted(root.glob("*/audio_latent_stats.safetensors")))
+        except OSError:
+            pass
     candidates.append(code_dir / "ckpt" / "base" / "audio_latent_stats.safetensors")
     for cand in candidates:
         if cand.is_file():

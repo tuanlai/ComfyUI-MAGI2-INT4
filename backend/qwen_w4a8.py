@@ -71,30 +71,6 @@ class _MetaLinearW4A8:
         return orig_fwd
 
 
-def _use_torch_gated_delta_rule() -> None:
-    """On gfx10, FLA's Triton kernels abort the process. Put the pure PyTorch functions back.
-
-    ``use_kernelized_func`` replaces the module globals at import, and the forward looks them
-    up at call time, so this still wins after ``modeling_qwen3_5`` has been imported. No effect
-    on NVIDIA, or on ROCm archs where Triton GEMM is left on.
-    """
-    from .rocm_guard import skip_triton_bf16_gemm
-
-    if not skip_triton_bf16_gemm():
-        return
-    import inspect
-
-    from transformers.models.qwen3_5 import modeling_qwen3_5 as qwen35
-
-    for name in (
-        "torch_chunk_gated_delta_rule",
-        "torch_recurrent_gated_delta_rule",
-    ):
-        fn = getattr(qwen35, name, None)
-        if fn is not None:
-            setattr(qwen35, name, inspect.unwrap(fn))
-
-
 class W4A8JointTextEncoder:
     """Drop-in replacement for MAGI-2's ``JointTextEncoder`` running in < 4 GiB VRAM."""
 
@@ -122,7 +98,6 @@ class W4A8JointTextEncoder:
         )
 
         check_transformers(transformers.__version__)
-        _use_torch_gated_delta_rule()
 
         self.device = torch.device(device)
         self.stream_layers = bool(stream_layers)

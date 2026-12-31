@@ -13,8 +13,7 @@
       "direct_io": true,
       "model_path_override": "",
       "progressive_experts_dir": "Auto",
-      "progressive_bpw": "Auto",
-      "keep_in_ram": false
+      "progressive_bpw": "Auto"
     }
   },
   "2": {
@@ -53,10 +52,10 @@
         0
       ],
       "seed": 42,
-      "steps": 8,
-      "sampler_name": "unipc2_bh2_shifted",
+      "steps": 16,
+      "sampler_name": "euler",
       "scheduler": "magi2_shifted",
-      "speed_mode": "Exact",
+      "speed_mode": "Turbo (1.9x)",
       "live_metrics": true,
       "top_k": 8,
       "video_shift": 7.0,
@@ -65,9 +64,7 @@
       "spark_keep_percent": 30.0,
       "spark_warmup": "Flash H8",
       "preview_step": 0,
-      "save_resume_checkpoint": false,
-      "grow": "Off",
-      "show_simulations": false
+      "save_resume_checkpoint": false
     }
   },
   "5": {

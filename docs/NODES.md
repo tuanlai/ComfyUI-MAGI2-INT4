@@ -24,9 +24,6 @@ New workflows use *Load Model*, *Text Encode*, *Empty Latent*, *Sampler* and *De
 | Where | What it does |
 | --- | --- |
 | *Hardware Advisor* | Reads your card, RAM and models. **Apply to MAGI-2 Nodes** fills in the settings |
-| *Hardware Advisor*: time | Set `width`, `height`, `seconds` and `fps`, and the panel shows about how long that video takes on your PC, the memory it needs and the longest one that fits. `0` uses the recommended size and the length in *Empty Latent* |
-| *Hardware Advisor*: **Measure Speed** | Measures the SSD with your model files and the card, in about 5 seconds. The estimate uses both. After you make a similar video, its real time corrects the estimate |
-| *Hardware Advisor*: **Copy** | Copies your PC, your settings and the suggestion as plain text, ready to paste when you ask for help |
 | *Sampler*, `lcm` | Jumps to the finished video at every step and adds new noise. Made for fast LoRAs with few steps. It keeps sound and video on their own schedules, also when you connect ComfyUI's *KSamplerSelect*. `euler` stays the recommended choice for the DMD2 LoRA |
 | *Load Model*, *Load LoRA*: paths | `model_path_override` and `lora_path_override` take the full path of a file outside the ComfyUI folders. They are advanced inputs: show them from the node |
 | *Sampler* panel | A moving preview after every step, and the expected time once you have made a first video. The preview uses the small decoder [lighttaew2_2](https://huggingface.co/lightx2v/Autoencoders) by LightX2V |
@@ -36,31 +33,3 @@ New workflows use *Load Model*, *Text Encode*, *Empty Latent*, *Sampler* and *De
 | *Empty Latent*, `guide_audio` | Connect *Load Audio*: the video follows your sound. In our test, three drum hits landed within one frame of the sound |
 
 `skip_layers`, the guide sound, the moving preview and the time estimate were inspired by [ComfyUI-MAGI2-Mamad](https://github.com/mamad8c/ComfyUI-MAGI2-Mamad). The code here is our own.
-
-## Optional: faster, longer or larger videos
-
-All of these are off until you turn them on. They are new, so compare them with a normal video first.
-
-| Option | What it does |
-| --- | --- |
-| *Refiner* node | Goes between *Sampler* and *Decode*. Makes a finished 12.5 fps clip about twice as large and 25 fps, in one step. The sound stays the same. See below |
-| *Sampler*, `grow` | The video starts small, where the scene is decided, and grows to its full size. For large or long videos. *Grow: Own Sizes* sets the sizes and steps by hand |
-| *Sampler*, `attention_backend`: `Similar` | The first half of the steps reads everything. After that, every part reads the most similar parts exactly and the rest in short form |
-| *Long Video* node | Goes between *Empty Latent* and *Sampler*. Every part looks at the seconds around it, not at the whole video. Things that leave the picture can come back different |
-| *Load LoRA*, `first_step` and `last_step` | Uses the LoRA only in these steps |
-| *Load Model*, `keep_in_ram` | For several videos in a row with a QTIP version. The model stays in RAM after a video, and that RAM is not free for other programs |
-
-### Refiner
-
-Open [`t2v_refiner.json`](../examples/t2v_refiner.json). It needs two downloads:
-
-| File | Folder |
-| --- | --- |
-| [`magi2_refiner_int8_convrot.safetensors`](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/main/magi2_refiner/magi2_refiner_int8_convrot.safetensors?download=true) (7.0 GB) **or** [`magi2_refiner_bf16.safetensors`](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/main/magi2_refiner/magi2_refiner_bf16.safetensors?download=true) (13.5 GB) | `models/diffusion_models/magi2_refiner/` |
-| [`magi2_refiner_distill_1step_lora.safetensors`](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/main/loras/magi2_refiner_distill_1step_lora.safetensors?download=true) (1.18 GB), made by [gc558](https://huggingface.co/gc558/MAGI-2-preview-F1-Distill-RL-LoRAs) | `models/loras/` |
-
-Take INT8 unless you want the original precision. On the same clip and seed the two pictures are almost identical (52 dB PSNR over 17 frames). INT8 needs about half the RAM, and the same VRAM. On an RTX 5090 the step took 21.8 s with INT8 and 18.7 s with BF16, for 5 s at 1360x752. The three original shards also still work. If you already have the LoRA as `adapters.pt`, keep it: it has the same values, and the node lists it too.
-
-A 5 s clip of 896x512 becomes 1920x1088. On an RTX 5090 that took 33 s with BF16, plus 32 s to load the weights, with 10.6 GiB of VRAM. With INT8 it took 39 s, plus 12 s to load, with 10.1 GiB.
-
-Start from 896x512 if you can: faces change more when the clip is smaller. The clip must be made at 12.5 fps.

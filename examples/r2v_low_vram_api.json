@@ -13,8 +13,7 @@
       "direct_io": true,
       "model_path_override": "",
       "progressive_experts_dir": "Auto",
-      "progressive_bpw": "Auto",
-      "keep_in_ram": false
+      "progressive_bpw": "Auto"
     }
   },
   "2": {
@@ -56,8 +55,8 @@
         0
       ],
       "seed": 42,
-      "steps": 8,
-      "sampler_name": "unipc2_bh2_shifted",
+      "steps": 16,
+      "sampler_name": "euler",
       "scheduler": "magi2_shifted",
       "speed_mode": "Exact",
       "live_metrics": true,
@@ -72,9 +71,7 @@
       "ref_latents": [
         "22",
         0
-      ],
-      "grow": "Off",
-      "show_simulations": false
+      ]
     }
   },
   "5": {
