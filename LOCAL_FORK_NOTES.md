@@ -50,6 +50,12 @@
 - 根因：`backend/native/transformer.py` 的 `Attention.forward` 长序列分支（`long_seq = rows > 65536`）把 q/k 按 `src = inv_p[a:b]` 重排为序列顺序后做 RMSNorm，但权重切片用了**模态排序顺序**的 `wq_rows[a:b]` / `wk_rows[a:b]`（正确应为 `wq_rows.index_select(0, src)` / `wk_rows.index_select(0, src)`）。由于 `VIDEO=0` 模态排在最前，视频 row 的两种顺序恰好对齐；AUDIO/TEXT/REFERENCE row 则错拿到 VIDEO 模态的 q_norm/k_norm 权重（实测 `mm_layers` [0,1,38,39] 的权重模态间相差 8%–27%），只在长片触发。
 - 修复：已改为按 `src` 索引对应模态权重；用 66,000 行合成测试对拍短序列标准公式，修复后 video/audio/text/reference 四段 q/k/v 相对误差全部为 0.0（修复前 audio/text/reference 三段错位）。
 
+#### 性能优化（默认启用 WF 融合 mHC kernel + 清理策略）
+- 根因剖析（13 万 tokens 全尺寸单步）：旧版 `sol_attn` ~19.6s、`_grouped_fp8_kernel` ~8.2s；`chunked_hyper_pre/post` 的 PyTorch 逐元素/bmm/einsum 约 25–30s；每 4 层 `torch.cuda.empty_cache()` + `tidy(wanted_gb≈25.9GB)` 触发每层 cudaFree（单步 514 次，CPU ~9.9s）；MoE RAM→pinned CPU 拷贝 ~8s（内存带宽限制 19GB/s，多线程无益）。
+- 已做：`w4a8_ops.py` 中 `_USE_STREAM_KERNELS` 默认 `os.environ.get("MAGI2_STREAM_KERNELS","1")=="1"`（Triton 融合 `stream_kernels.pre/post`）；删除 `_wrapped` finally 里每 4 层的 `torch.cuda.empty_cache()`；`tidy(self.device, wanted_gb=min(6.0, max(2.0, 0.05*rows/1000)))` 只在真正缺显存时清理。
+- 精度：`stream_kernels.pre/post` 对拍 PyTorch 原公式 rel≈1.1e-4、cos=1.0（BF16 舍入级）。
+- 实测（480×848 20fps 15s 129.7k tokens，FP8 Fast+Sol Sparse+UniPC2）：全尺寸单步 101.4→77.3–82.9s；完整 8 步 `sample` 509.3s（8m29s，冷启动 Step1 79.3s，逐步层和 `[32.94,49.25,46.96,48.0,50.65,47.58,76.64,74.92]`，放大 14.9s）；峰值显存 79.1 GiB，输出 finite。整单估算冷 ~9:14 / 热 ~8:30，优于 WF 10:20。
+
 #### 本机真机实测结论（RTX PRO 6000 Blackwell，848×480 双参考，常驻预算短片 74/156 GiB、长片 55/138 GiB）
 
 **公平同进程热态对比（Triton 磁盘编译缓存已热、常驻层已灌满 12 VRAM + 24 RAM）**：

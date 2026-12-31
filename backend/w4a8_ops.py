@@ -16,7 +16,7 @@ from torch import Tensor
 from .attention import _tell_once, last_layer, without_flash
 from . import expert_kernels, stream_kernels, fp8_convrot
 
-_USE_STREAM_KERNELS = os.environ.get("MAGI2_STREAM_KERNELS", "0") == "1"
+_USE_STREAM_KERNELS = os.environ.get("MAGI2_STREAM_KERNELS", "1") == "1"
 _USE_FUSED_GATEUP = os.environ.get("MAGI2_FUSED_GATEUP", "0") == "1"
 _FP8_PIN_CACHE: dict | None = None
 from .card_memory import tidy
@@ -2969,7 +2969,9 @@ class StreamingMagi2Wrapper:
                     try:
                         if idx == 0:
                             self._start_heads()
-                        tidy(self.device, wanted_gb=max(2.0, 0.2 * args[0].shape[0] / 1000))
+                        # Only release cached blocks when the card is genuinely short; asking for a large
+                        # "headroom" here made empty_cache() run on every layer of a 130k-token clip.
+                        tidy(self.device, wanted_gb=min(6.0, max(2.0, 0.05 * args[0].shape[0] / 1000)))
                         self._load_layer(idx)
                         res = fn(*args, **kwargs)
                     except BaseException:
@@ -2978,13 +2980,9 @@ class StreamingMagi2Wrapper:
                         raise
                     finally:
                         self._unload_layer(idx)
-                        # Release unreferenced CUDA segments back to allocator pool periodically so
-                        # reserved-but-unallocated memory does not accumulate against the VRAM ceiling.
-                        if (idx % 4 == 3 or idx == 0) and self.device.type == "cuda":
-                            try:
-                                torch.cuda.empty_cache()
-                            except Exception:
-                                pass
+                        # Periodic empty_cache() removed: on this 96 GB card the allocator reuses its cached
+                        # blocks; the old every-4-layers cudaFree cost ~10 s CPU per 130k-token step.
+                        # tidy() above and the OOM rescue path still reclaim memory if the card really runs out.
                         self._cur_v_len, self._cur_total_s = prev_v, prev_s
 
                     if cache_on and idx == self._moe_last and not self._skip_moe_this_step and self._cur_h2_cpu is not None:

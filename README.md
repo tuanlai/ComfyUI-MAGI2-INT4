@@ -57,7 +57,15 @@
 5. **LoRA 首末步**：`first_step` / `last_step` 与前置短步长 16 步调度。
 6. **完整解码器选项**：`Decode` 的 `video_decoder` 新增 `Wan2.2_VAE.pth`。
 
-**刻意未吸收的上游内容**：EntroPack 相关（`mHC Cache`、slab 读取优化）、`keep_in_ram`（与全局常驻池冲突）、ROCm/AMD 适配、`advisor.py` 与前端监控 JS 修改。上游 `stream_kernels` / `fused_gate_up` 代码保留但开关 `MAGI2_STREAM_KERNELS` / `MAGI2_FUSED_GATEUP` 默认关闭（实测本机 ±3% 波动内，默认走精确路径）。
+### 9. 夜间性能优化：启用 WF 融合 mHC kernel + 去掉无谓显存清理（追平并超过 WF）
+- **默认开启 `stream_kernels`**（WF 同源的 Triton 融合 mHC `pre` / `post` 内核；`MAGI2_STREAM_KERNELS` 默认值由 `0` 改为 `1`，设 `0` 可禁用）。旧的 PyTorch 分块 mHC 路径在 13 万 tokens 要花约 25–30s/步；融合内核逐项对拍相对误差约 **1.1e-4**、余弦 **1.0**（BF16 舍入级）。
+- **修复显存清理开销**：原来每 4 层一次 `torch.cuda.empty_cache()` 加上 `tidy()` 以 `wanted_gb≈25.9GB` 请求“余量”，在 96GB 卡上每层都触发 `cudaFree`（单步 514 次、CPU 9.9s）。现在删除周期性 `empty_cache()`，`tidy()` 只在空闲显存 <2–6GB 时清理；OOM rescue 路径保留。
+- **实测（480×848、20fps 15s、FP8 Fast + Sol Sparse + UniPC2、Grow 3 sizes、约 129.7k tokens）**：
+  - 全尺寸单步：优化前 **99.6–101.4s** → 优化后 **77.3–82.9s**（约省 20%）；峰值显存仍 **79.0–79.1 GiB**。
+  - 完整 8 步：`sampler.sample` 墙钟 **509.3s（8分29秒，含冷启动 Step1 79.3s 读盘）**，逐步层和为 `[32.94, 49.25, 46.96, 48.0, 50.65, 47.58, 76.64, 74.92]s`，放大 14.9s；优化前同配置采样步合计 573.5s / 整单 10:45。
+  - 换算整单（含编码 ~30s + 解码 ~15s）：冷启动约 **9分14秒**，热缓存预计约 **8分30秒**；WF-MAGI2 同规格（热）为 10:20、冷为 11:43。**采样核心首次明显快于 WF（约 1分～2分半的优势）**。
+
+**刻意未吸收的上游内容**：EntroPack 相关（`mHC Cache`、slab 读取优化）、`keep_in_ram`（与全局常驻池冲突）、ROCm/AMD 适配、`advisor.py` 与前端监控 JS 修改。`stream_kernels`（融合 mHC pre/post）**默认已开启**（见第 9 节，设 `MAGI2_STREAM_KERNELS=0` 可关闭）；BF16 专家路径的 `executor_kernels.gate_up` 开关 `MAGI2_FUSED_GATEUP` 仍默认关闭。
 
 ---
 
