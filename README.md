@@ -1,89 +1,140 @@
-# MAGI-2 for ComfyUI
+# ComfyUI-MAGI2-INT4-Local
 
-Make video **with sound** with Sand.ai's 482B [MAGI-2](https://huggingface.co/sand-ai/MAGI-2) on a home PC. You need an NVIDIA card with 12 GB of VRAM or more, 32 GB of RAM or more, and an NVMe SSD with 150 GB free.
+这是 [alisson-anjos/MAGI-2-ComfyUI](https://github.com/alisson-anjos/MAGI-2-ComfyUI) 的一个 **Fork**，在上游 `36e40a2`（2026-12-31）基础上为 **RTX PRO 6000 Blackwell 96 GB + 192 GB 内存** 的机器深度优化，主力权重是 **`MAGI-2-INT4-ConvRot`**（`convrot_w4a4`，228 GiB）。节点名与上游完全一致（共 22 个节点），现有 alisson 工作流 JSON 可直接使用。
 
-<p align="center">
-  <a href="https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/main/samples/granny_720p_6_steps.mp4"><img src="assets/samples/granny_720p.jpg" width="85%" alt="An elderly woman in a yellow raincoat on a skateboard, with a small white dog" /></a><br />
-  <a href="https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI/resolve/main/samples/granny_720p_6_steps.mp4"><strong>Play with sound</strong></a> · 1280×720, 6 steps, RTX 5090
-</p>
+> 详细的逐项改动记录、环境变量与踩坑说明见 [LOCAL_FORK_NOTES.md](LOCAL_FORK_NOTES.md)。模型权重不随仓库分发，使用须遵守 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)；本仓库只是代码 Fork，改的是节点代码。
 
-## Start in 3 steps
+## 相对 alisson 上游做了哪些改动
 
-**1. Install the nodes**
+### 1. 原生 INT4-ConvRot 支持（`backend/pread_safetensors.py`）
+- 在读取层把 `convrot_w4a4`（INT4 打包 + `weight_scale`）无损桥接成上游的 `asym_w4a8_int8` 契约：原始 `weight` 字节不变、`weight_s_channel = weight_scale`、共享全 1 `weight_s_rel`、codebook `[-8..7]`。
+- 对拍验证反量化结果与原生 `convrot_w4a4` **bit-exact（max diff = 0.0）**；`fp8_convrot.py` 直接读取原始 INT4 字节与 `weight_scale`，不重读权重。
 
-```bash
-cd ComfyUI/custom_nodes
-git clone https://github.com/alisson-anjos/MAGI-2-ComfyUI.git
-cd MAGI-2-ComfyUI
-pip install -r requirements.txt
-```
+### 2. 跨任务全量驻留权重的 `_RESIDENT` 缓存（`backend/w4a8_ops.py`、`backend/pipeline.py`）
+- 短片（≤ 7 万 tokens）默认预算：**VRAM 74 GiB + RAM 156 GiB**；长片（> 7 万 tokens）自动切到 **VRAM 55 GiB + RAM 138 GiB**，把显存留给激活与注意力。可用 `MAGI2_RESIDENT_VRAM_GB` / `MAGI2_RESIDENT_RAM_GB` 调整，或 `MAGI2_DISABLE_RESIDENT_DEFAULTS=1` 恢复上游预算逻辑。
+- 权重缓存在模块级全局池里，不挂在 ComfyUI 节点输出上：改 seed、改提示词、中断重跑都不会丢缓存；`close()` 时只关线程和文件句柄，对 `mmap` 采用 `keep_mmap` 生命周期保护避免跨任务访问冲突。实测第二条任务起 **0 次读盘**。
+- 40 层中 MoE 专家 9 层常驻显存 + 21 层常驻内存（长片档），非 MoE 权重全部常驻内存。
+- **修复**: 从短片切到长片、`set_vram_cache_gb` 收紧预算时会主动淘汰多余的显存常驻层并 `empty_cache()`，彻底解决“先跑短片把显存灌到 74 GiB，再跑 20fps 15s 长片注意力预热 OOM”的问题（修复后长片峰值约 75–80 GiB）。
 
-**2. Download the model.** Find your PC and run its command in the same folder:
+### 3. `FP8 Fast` 张量核计算档（新增，可选）
+- Sampler 的 `speed_mode` 新增 **`FP8 Fast`**（默认仍是 `Exact`，原路径不动）：
+  - **MoE 专家**：gate/up → SwiGLU → H256 旋转 + FP8 量化 → down → 路由加权原子累加，融合在 Triton 内核 `backend/fp8_convrot.py` 里；
+  - **稠密线性**：INT4 码在加载时展开为 FP8，激活逐行量化后跑 `torch._scaled_mm`（cuBLASLt FP8 GEMM）。
+  - 与常驻缓存、**DMD2 LoRA**、Grow、`cuDNN Fast` / `Spark` / `Sol Sparse` / `Similar` 全部兼容，不会像 WF-MAGI2 那样挂 LoRA 或开缓存就关注意力加速；遇到可恢复的算子异常自动回退原精确路径。
+  - RAM 常驻层用双缓冲 pinned 暂存 + CUDA Event 异步 H2D 与计算重叠。
+- **精度/确定性**：有损（激活 FP8 舍入 + TF32 旋转），同 seed 与 `Exact` 的 latent 余弦约 0.97–0.998；因 MoE down 使用 `atomic_add`，`FP8 Fast` 两次运行之间也会有约 0.976 的余弦抖动，`Exact` 则逐位可复现。要严格复现/挂 LoRA 建议留在 `Exact`。
+- 环境变量：`MAGI2_FP8_EPB`（默认 64）、`MAGI2_FP8_LIMIT`（默认 32768）。
 
-| Your PC | Version | Command |
-| --- | --- | --- |
-| RTX 4090 or 5090, 64 GB of RAM or more. **Also if you are not sure** | QTIP 2-bit, 128 GiB | `python download_models.py` |
-| 12 to 16 GB card, or 32 to 48 GB of RAM | QTIP-1.5-Mix, 105 GiB. A little softer | `python download_models.py --quant qtip15` |
-| Low-end PC or a slow SSD | Ternary, 115 GiB. The low-end PC version | `python download_models.py --quant lf-ternary` |
-| RTX 5090 with 256 GB of RAM and a fast SSD | W4A8, 256 GiB. Closest to the original | `python download_models.py --quant w4a8` |
+### 4. 采样器与 `20.0 fps`
+- **吸收上游 UniPC2 BH2**（`backend/unipc_rf.py`）：`unipc2_bh2_shifted`（使用与 `euler` 完全一致的模型原生 shift 网格，二阶预测-校正）与 `unipc2_bh2_logsnr`（**低步数/挂 LoRA 易出重影，已弃用**）。不挂 LoRA 时用 `unipc2_bh2_shifted + 8 步` 可替代旧 16 步 Euler；支持断点续采保存/恢复 solver 状态、与 Grow/FP8 Fast 组合，并**修复了 Grow 放大步误重置音频求解器历史的问题**（只重置视频 solver）。
+- **`fps` 下拉新增 `20.0`**：`[12.5, 20.0, 25.0]`，同时放开 `VALIDATE_INPUTS` 白名单。20fps 15s → 76 个视频 latent（301 帧）；20fps 5s → 26 个 latent（101 帧 ≈ 5.05s）。
 
-Other cards and 32, 64, 128 or 256 GB of RAM, with our times: [Your PC](docs/YOUR_PC.md). More RAM makes every version faster. Each also needs about 20 GB for the text encoder and the decoders; everything goes into the right folders.
+### 5. `Sol Sparse` 重写为 WF-MAGI2 同款稀疏实现（长片提速）
+- 旧版 `Sol Sparse` 默认 `tau=-4.0`（几乎全稠密）、无空间排序、无精确 sink 区，长片反而比 Spark 慢（12:07 vs 10:45）。
+- 新实现（`backend/attention.py` + `pipeline.py`）：
+  - `tau=0.8`（可用 `MAGI2_SOL_TAU` 覆盖）；
+  - 视频 token 按 latent `(T,H,W)` 做 **Morton 空间交织排序**；
+  - 追加 **64 行零 K/V 虚拟 sink**（sink logit 均摊为 `bias - log(64)`）；
+  - `sink_blocks` 与 `sink_q` 均覆盖 `[video_rows//64, ceil(total/64))`，首帧、音频、文本、参考图全部走精确计算；
+  - pipeline 通过 `grid_shape` / `has_first_frame` ContextVar 每步（含 Grow 变尺寸）传布局。
+- 长片 20fps 15s 全尺寸步从旧 Sol 132–135 s 降到 **94.1 s**（Spark 106–109 s）。
 
-**One single file instead of a folder with many parts?** Add `--format single` to the command (not for Ternary).
+### 6. 注意力安全修复与其他后端（`backend/attention.py`）
+- 新增精确 `cuDNN Fast`（cuDNN SDPA + LSE + softmax sink 修正），Windows 官方 PyTorch 无 FlashAttention 时避免慢速回退。
+- **防崩修复**：本机 Windows Blackwell 上 `SageAttention` / `Kitchen Attention` 在 GQA（Hq=8/Hkv=1）会越界写坏显存，后续在 `t.to(dev)` 抛 `access violation 0xC0000005`；现全部安全重定向到精确 `cuDNN Fast`，`Spark` 最后一层和 `Similar` 前半段/最后一层也走 `cuDNN Fast`，`Flash H8` 同样重定向。
 
-The model on another SSD: add `--dir D:/magi2`. Details in the [setup guide](SETUP_GUIDE.md).
+### 7. 文本编码器与音频路径
+- **FP8→BF16 高精度流式文本编码器**（`backend/text_fp8_bf16.py`）：逐层反量化 FP8 权重到 BF16，纯 PyTorch 计算，不依赖 HF kernels；参考图自动限制长边 ≤2048（`MAGI2_FP8_MAX_REF_EDGE`），显存峰值约 3 GiB，双参考文本编码约 22–27 s。
+- **音频解码修复**：`ear_vae.pyt` 直接文件 / 扁平目录路径支持；`find_audio_stats` 支持子目录 `*/audio_latent_stats.safetensors`；`pipeline.py` 中音频解码路径改传 `audio_dir = audio_decoder_path`。
 
-**3. Make a video.** Restart ComfyUI, drag [`t2v_clean.json`](examples/t2v_clean.json) onto it, write your prompt and press Run.
+### 8. 上游新功能吸收（与工作流兼容，不移动已有 widget 位置）
+1. **Grow / Small Start**：Sampler 的 `grow` 下拉（`Off` / `2 sizes` / `3 sizes`，默认 `Off`）与 `MAGI2SmallStart` 节点；`Wan2.2_VAE.pth` 像素路径放大，8 步 `3 sizes` = 1 步 50% → 5 步 75% → 2 步全尺寸。
+2. **`MAGI2LongVideo`** 局部窗口注意力（精确 `cuDNN Fast` 执行，`speed_mode=Exact`）。
+3. **`Similar` 注意力**：前半段步数与最后一层精确，后半段按 token 相似度稀疏。
+4. **`MAGI2Refiner`**：一步放大 2 倍尺寸 + 25 fps，`text` 默认 `Same as the Sampler`（复用本地文本编码）；现已支持**单文件 INT8 ConvRot（6.53 GiB）/ BF16（12.56 GiB）+ 一步 LoRA 单文件（1.1 GiB）**，继续兼容原 `adapters.pt` 与分片目录；`_is_lora_name` 排除含 `refiner` 的文件避免误选到底模 LoRA 下拉。
+5. **LoRA 首末步**：`first_step` / `last_step` 与前置短步长 16 步调度。
+6. **完整解码器选项**：`Decode` 的 `video_decoder` 新增 `Wan2.2_VAE.pth`。
 
-Not sure about the settings? In *MAGI-2 · Hardware Advisor*, on the left of every workflow, press **Apply to MAGI-2 Nodes**. It fills in what fits your PC.
+**刻意未吸收的上游内容**：EntroPack 相关（`mHC Cache`、slab 读取优化）、`keep_in_ram`（与全局常驻池冲突）、ROCm/AMD 适配、`advisor.py` 与前端监控 JS 修改。上游 `stream_kernels` / `fused_gate_up` 代码保留但开关 `MAGI2_STREAM_KERNELS` / `MAGI2_FUSED_GATEUP` 默认关闭（实测本机 ±3% 波动内，默认走精确路径）。
 
-## Workflows
+---
 
-| I want to | Open |
-| --- | --- |
-| make a video from text | [`t2v_clean.json`](examples/t2v_clean.json) |
-| make it faster, in 6 steps | [`t2v_dmd2_6step_clean.json`](examples/t2v_dmd2_6step_clean.json) and [the LoRA](DISTILL_LORAS.md) |
-| start from my picture | [`i2v_low_vram.json`](examples/i2v_low_vram.json) |
-| use people or things from my pictures | [`r2v_low_vram.json`](examples/r2v_low_vram.json) |
-| make a video for my own voice or music | [`t2v_your_sound.json`](examples/t2v_your_sound.json) |
-| make videos from several prompts at once | [`t2v_multi_prompt_batch.json`](examples/t2v_multi_prompt_batch.json) |
+## 实测结果
 
-Files that end in `_api.json` are for scripts, not for the ComfyUI window.
+测试环境：**RTX PRO 6000 Blackwell 96 GB（SM120）、192 GB 内存、Windows**，ComfyUI 0.50、Python 3.13、PyTorch 2.11.0+cu130、triton-windows 3.6.0.post26、comfy-kitchen 0.2.45；模型 `MAGI-2-INT4-ConvRot`，文本编码 `text_encoder`（FP8→BF16 流式）。
 
-## Which settings?
+### 1. 单算子真权重对拍
 
-| | Size | Steps |
-| --- | --- | --- |
-| First tries | 640×352 | 16, or 6 with the LoRA |
-| Good quality | 896×512 | 16, or 8 with the LoRA |
-| Best detail, slowest | 1280×720 | 16, or 8 with the LoRA |
+| 项目 | 余弦相似度 | 相对 L2 | 速度 |
+|---|---:|---:|---|
+| Dense FP8（`linear_qkv` 8192×6144→10240，与旋转基 BF16 参考） | **0.999645** | 0.0267 | FP8 1.79 ms vs BF16 GEMM 2.80 ms |
+| MoE FP8 单头（S=16000, E=256, top-8） | **0.999519** | 0.0310 | 2.8 ms vs 预先解压好的 BF16 36.8 ms（**约 13×**） |
 
-The panel in the sampler shows the time before you start, once you have made a first video, and a moving preview after every step, so you can stop a video that goes wrong. Updated from an older version? Run `python download_models.py --preview` once for a sharp preview (44 MB).
+### 2. `FP8 Fast` 端到端（848×480 @12.5fps 5s，双参考，`cuDNN Fast`，seed 1234，热缓存）
 
-Leave the other settings as they are in the workflow. Do not use 4 steps: people and moving things leave ghosts.
+| 场景 | `Exact` | `FP8 Fast` | 速度比 | 与 Exact 的 latent 余弦（视频 / 音频） |
+|---|---:|---:|---:|---|
+| 无 LoRA 4 步（35,441 tokens） | **132.09 s** | **132.08 s** | **1.00×（打平）** | 0.973 / 0.997 |
+| DMD2 LoRA 6 步 | **215.74 s** | **216.76 s** | 1.00× | 0.85–0.91 / 0.967 |
+| 20fps 15s 长序列（129,676 tokens，`Spark`）第 2 步纯层计算 | **93.26 s** | **84.61 s** | **1.10×** | 0.9978（2 步后） |
+| `FP8 Fast` + DMD2 LoRA + `Spark` 组合 | — | 通过，0 回退，峰值 84.4 GiB | — | — |
 
-## Something is wrong?
+> 结论：本 Fork 原本的 BF16 Triton 分组 MoE 已经很高效，FP8 只在长序列上带来约 10% 收益；短序列/挂 LoRA 基本打平甚至略慢且会改变同 seed 结果，日常建议 **`Exact`**。`FP8 Fast` 两次运行之间 latent 余弦约 0.976（音频 0.996），因 MoE 使用 `atomic_add`，不是逐位确定。
 
-| Problem | Try |
-| --- | --- |
-| Red nodes or missing fields | `git pull` in `custom_nodes/MAGI-2-ComfyUI`, restart ComfyUI, open the workflow again |
-| Out of VRAM | Update the nodes, leave `vram_preset` at *Auto*, or choose a smaller size or shorter video |
-| The PC gets very slow | Set `ram_gb` to a low number, such as 8 |
-| Every step is slow | Close other programs to free RAM, and keep the model on an NVMe SSD |
-| Coloured stains at 1280×720 with the LoRA | [Download the LoRA again](DISTILL_LORAS.md): the first file had this fault |
+### 3. UniPC2 BH2 8 步 vs Euler 16 步（848×480 @12.5fps 5s，无 LoRA）
 
-Still stuck? [Open an issue](https://github.com/alisson-anjos/MAGI-2-ComfyUI/issues) with your card, RAM and the error text.
+| 采样器（计算档） | 总耗时（墙钟） | 纯层前向计算 |
+|---|---:|---:|
+| `euler` 16 步（`FP8 Fast`） | 568.8 s | 495.7 s |
+| **`unipc2_bh2_shifted` 8 步（`FP8 Fast`）** | **283.9 s** | **246.8 s** |
+| `unipc2_bh2_shifted` 8 步（`Exact`） | 296.7 s | 256.6 s |
 
-## More
+- 提速 **2.004×（墙钟）/ 2.008×（纯层计算）**，就是步数减半；8 步 `Exact` 的 UniPC2 与 16 步 Euler 的 latent 余弦 0.8796 / 音频 0.9792。解码对比帧无重影，8 步 UniPC2 服装更贴近参考图（Euler 16 在肩上多幻觉出黑色背包带）。
 
-- [Your PC](docs/YOUR_PC.md): what to download for your card and RAM, and times
-- [Setup guide](SETUP_GUIDE.md): other model versions, low-end PCs, folders, memory
-- [How to write prompts](docs/PROMPTS.md)
-- [Every node](docs/NODES.md) and [attention options](ATTENTION.md)
-- [Samples](SAMPLES.md) and [benchmarks](docs/BENCHMARKS.md)
-- Experiments: [attention](docs/ATTENTION_STUDY.md) and [quantization](docs/QUANTIZATION_STUDY.md)
-- [Model files on Hugging Face](https://huggingface.co/Alissonerdx/MAGI-2-ComfyUI)
+### 4. 新版 `Sol Sparse` 长片实测（480×848，20fps 15s，8 步 UniPC2，`FP8 Fast`，Grow `3 sizes`，seed 42，129,676 tokens）
+
+| 步骤 | 尺寸 | 旧 `Sol Sparse`（热） | `Spark`（热） | **新 `Sol Sparse`** |
+|---|---|---:|---:|---:|
+| Step 1（精确预热） | 240×416 | 39.7 s | 43.7 s | 80.0 s（冷启动，含约 40 s 读盘） |
+| Step 2（精确预热） | 352×640 | 68.3 s | 76.5 s | **60.0 s** |
+| Step 3 | 352×640 | 69.0 s | 56.9 s | **60.8 s** |
+| Step 4 | 352×640 | 68.5 s | 58.5 s | **59.9 s** |
+| Step 5 | 352×640 | 68.2 s | 58.1 s | **60.9 s** |
+| Step 6 | 352×640 | 68.4 s | 56.4 s | **60.5 s** |
+| VAE 放大 75%→100% | — | 14.7 s | 15.2 s | **13.8 s** |
+| Step 7 | 480×848 | 132.3 s | 108.5 s | **94.1 s** |
+| Step 8 | 480×848 | 135.1 s | 105.9 s | **94.1 s** |
+| 整单 `Prompt executed` | | **12:07** | **10:45** | 冷启动约 **10:20**（参考/文本 24.1 s + 采样 9m46s + 解码 10.5 s）；热缓存预计约 **9:40–9:50** |
+
+- 13 万 tokens 单层注意力算子级：新 Sol **0.48 s** vs Spark 0.52–0.54 s。
+- 全程无回退，输出 finite，峰值显存 **79.9 GiB**，解码 301 帧（20fps）、立体声音频正常。
+- 同机对照：`WF-MAGI2` 在同规格（20fps 15s、8 步、无 LoRA、双参考、SAGE+SOL+FP8 全开）为 10:20（热）/ 11:43（冷），本 Fork 新版 Sol 冷启动已约 10:20、热启动预计更快。
+- 注：该测试提示词比用户实际提示词少约 1,200 tokens；Step 1 的 80 s 中约 40 s 是从磁盘加载常驻权重，第二次起为热缓存。
+
+### 5. 其他验证
+- **官方 `execution.validate_prompt`**：全部现有工作流原样 `valid=True`；改为 `speed_mode="FP8 Fast"`、`fps=20.0`、`sampler_name="unipc2_bh2_shifted"` 组合后同样全部 `valid=True`。
+- **20.0 fps 冒烟**：5s → 26 个视频 latent，解码 101 帧（5.05s），`FP8 Fast` 峰值 88.65 GiB，无回退。
+- **多任务 OOM 回归**：先跑短片灌满 74 GiB 显存常驻（12 层），再切 20fps 15s 长片，自动淘汰 3 层到 9 层（55 GiB 档），完整跑完不 OOM，峰值 75–80 GiB。
+
+---
+
+## 推荐配置速查
+
+| 目标 | 配置 |
+|---|---|
+| 6 步 DMD2 LoRA 主力（短/中片） | `speed_mode=Exact`，`sampler_name=euler`，`scheduler=magi2_shifted`，`attention_backend=cuDNN Fast`（长片/长序列可换 **`Sol Sparse`** 或 `Spark`） |
+| 无 LoRA 省时（短/中片） | **`sampler_name=unipc2_bh2_shifted` + `steps=8` + `speed_mode=Exact`**，`Grow=Off`，注意力 `cuDNN Fast` |
+| 20fps 15s 长片（本机推荐组合） | `speed_mode=FP8 Fast`（或 `Exact`），`sampler_name=unipc2_bh2_shifted`，`steps=8`，**`grow=3 sizes`**，**`attention_backend=Sol Sparse`**，`spark_keep_percent=30`，`spark_warmup=Flash H8` |
+| 高保真精修 | `speed_mode=Exact`，`attention_backend=cuDNN Fast`（`Sol Sparse`/`Spark` 为折中加速） |
+| Refiner 一步放大 2× 到 25fps | 底片必须 **12.5 fps**；安装单文件 INT8 ConvRot 权重（6.53 GiB，推荐）或 BF16，以及一步 LoRA（1.1 GiB，`models/loras/`） |
+
+**环境变量**：`MAGI2_RESIDENT_VRAM_GB`（默认 74）、`MAGI2_RESIDENT_RAM_GB`（默认 156；长片自动 55/138）、`MAGI2_FP8_EPB`（64）、`MAGI2_FP8_LIMIT`（32768）、`MAGI2_SOL_TAU`（0.8）。
+
+## 安装与工作流
+- 将本目录放到 `ComfyUI/custom_nodes/ComfyUI-MAGI2-INT4-Local`（**不要用 alisson 原版覆盖**）。
+- 模型权重、文本编码器、`Wan2.2_VAE.pth`、`ear_vae.pyt` 等按 [SETUP_GUIDE.md](SETUP_GUIDE.md) 和上游说明放置；本仓库不含权重。
+- 自带示例：[r2v_int4_convrot_fp8_local.json](examples/r2v_int4_convrot_fp8_local.json)（R2V + DMD2 LoRA 6 步）；其余上游示例（`t2v_*`、`i2v_*`、`r2v_*`、`*_api.json`）保持兼容。
+- 完整节点列表与提示词规范见上游文档：[docs/NODES.md](docs/NODES.md)、[docs/PROMPTS.md](docs/PROMPTS.md)、[ATTENTION.md](ATTENTION.md)。
 
 ## License
-
-Non-commercial use only, under the MAGI Model Community License: [LICENSE](LICENSE), [NOTICE](NOTICE). The model was quantized with [LatentFlow](https://github.com/alisson-anjos/LatentFlow).
+Non-commercial use only, under the MAGI Model Community License: [LICENSE](LICENSE), [NOTICE](NOTICE). 模型量化与上游代码来自 [alisson-anjos/MAGI-2-ComfyUI](https://github.com/alisson-anjos/MAGI-2-ComfyUI) 与 [LatentFlow](https://github.com/alisson-anjos/LatentFlow)。
