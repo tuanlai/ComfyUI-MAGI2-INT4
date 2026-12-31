@@ -35,14 +35,14 @@
 - 已通过 ComfyUI 官方 `execution.validate_prompt` 验证：3 份现有工作流 JSON 原样 `valid=True`，改为 `speed_mode="FP8 Fast"` + `fps=20.0`（以及叠加 `sampler_name="unipc2_bh2_shifted"`）后同样全部 `valid=True`。
 
 #### `Sol Sparse` 重写为 WF-MAGI2 同款稀疏调度（长片新提速点）
-- 旧版 `Sol Sparse` 调用 `ck.sol_attn` 时默认 `tau=-4.0`（几乎把所有 key 块都送进精确计算）且没有 token 空间排序和精确 sink 区，导致 20fps 15s 长片比 Spark 还慢（实测 12:07 vs 10:45）。
+- 旧版 `Sol Sparse` 调用 `ck.sol_attn` 时默认 `tau=-4.0`（几乎把所有 key 块都送进精确计算）且没有 token 空间排序和精确 sink 区，导致 20fps 15s 长片比 Spark 还慢。
 - 现已按 [Work-Fisher/WF-MAGI2](https://github.com/Work-Fisher/WF-MAGI2) 的 `ClipAttention.sol_group` / `video_order` 重写（`backend/attention.py` + `pipeline.py`）：
   - 默认 `tau=0.8`（可用环境变量 `MAGI2_SOL_TAU` 覆盖）；
   - 视频 token 按 latent 网格做 **Morton 空间交织排序**（`_sol_order` 缓存），首帧（I2V）、音频、文本、参考图 token 排在后面；
   - 在末尾追加 **64 行零 K/V 虚拟 sink**，把 sink logit 分摊到 64 行（`bias - log(64)`）；
   - `sink_blocks` 与 `sink_q` 均设为 `[video_rows//64, ceil(total/64))`，首帧/音频/文本/参考及 sink 区全部走精确计算；
   - pipeline 通过新增的 `grid_shape` / `has_first_frame` ContextVar 每步（含 Grow 各尺寸）传递当前 latent 网格与首帧标志；无布局信息时回退全精确，保证单元测试与小调用正确。
-- 本机实测（480×848 20fps 15s、8 步 UniPC2、FP8 Fast、Grow 3 sizes，seed 42）：新版 Sol Sparse 采样 585.5s（冷启动；含 Step 1 约 40s 读盘），热启动预计约 9 分 05 秒采样；全尺寸步 **94.1s**（旧 Sol 132–135s，Spark 106–109s），75% 尺寸步 60s（Spark 57s），Step 2 精确预热 60s（Spark 76.5s）。13 万 tokens 注意力算子级：新 Sol 0.48s/layer vs Spark 0.52–0.54s/layer。图像/音频输出正常、无回退。
+- 本机实测（480×848 20fps 15s、8 步 UniPC2、FP8 Fast、Grow 3 sizes，seed 42，当前默认）：8 步采样 509.3s（冷启动独立基准）、ComfyUI 双参考整单 561s；最新数据见 README 第 9 节与「实测结果」。
 - 建议：**长片 20fps 15s 优先用 `attention_backend = "Sol Sparse"`**（新版已与 WF 的 SOL 同源），会更稳地快过 Spark；短文 / 要求首尾严格时仍可选 `cuDNN Fast` 或 `Spark`。
 
 #### 长序列（>65,536 rows）q/k_norm 模态权重错位修复（15 秒长片电子音根因）
@@ -54,18 +54,16 @@
 - 根因剖析（13 万 tokens 全尺寸单步）：旧版 `sol_attn` ~19.6s、`_grouped_fp8_kernel` ~8.2s；`chunked_hyper_pre/post` 的 PyTorch 逐元素/bmm/einsum 约 25–30s；每 4 层 `torch.cuda.empty_cache()` + `tidy(wanted_gb≈25.9GB)` 触发每层 cudaFree（单步 514 次，CPU ~9.9s）；MoE RAM→pinned CPU 拷贝 ~8s（内存带宽限制 19GB/s，多线程无益）。
 - 已做：`w4a8_ops.py` 中 `_USE_STREAM_KERNELS` 默认 `os.environ.get("MAGI2_STREAM_KERNELS","1")=="1"`（Triton 融合 `stream_kernels.pre/post`）；删除 `_wrapped` finally 里每 4 层的 `torch.cuda.empty_cache()`；`tidy(self.device, wanted_gb=min(6.0, max(2.0, 0.05*rows/1000)))` 只在真正缺显存时清理。
 - 精度：`stream_kernels.pre/post` 对拍 PyTorch 原公式 rel≈1.1e-4、cos=1.0（BF16 舍入级）。
-- 实测（480×848 20fps 15s 129.7k tokens，FP8 Fast+Sol Sparse+UniPC2）：全尺寸单步 101.4→77.3–82.9s；完整 8 步 `sample` 509.3s（8m29s，冷启动 Step1 79.3s，逐步层和 `[32.94,49.25,46.96,48.0,50.65,47.58,76.64,74.92]`，放大 14.9s）；峰值显存 79.1 GiB，输出 finite。整单估算冷 ~9:14 / 热 ~8:30，优于 WF 10:20。
+- 实测（480×848 20fps 15s 129.7k tokens，FP8 Fast+Sol Sparse+UniPC2）：全尺寸单步 101.4→77.3–82.9s；完整 8 步 `sample` 509.3s（8m29s，冷启动 Step1 79.3s，逐步层和 `[32.94,49.25,46.96,48.0,50.65,47.58,76.64,74.92]`，放大 14.9s）；峰值显存 79.1 GiB，输出 finite。ComfyUI 双参考整单实测 640→561s（-79s，约 -12%）；同机 WF 同规格热 10:20 / 冷 11:43，本 Fork 整单 561s 已快于 WF 热约 59s。
+- 画质/高动态：仅 logits 投影改为“FP32 权重拆 high+low 两份 BF16 在 tensor core 累加”（约 16 bit 精度），无任何额外时间维近似；同 seed 与旧路径不再逐像素一致，但无系统性画质/动态损失。
 
 #### 本机真机实测结论（RTX PRO 6000 Blackwell，848×480 双参考，常驻预算短片 74/156 GiB、长片 55/138 GiB）
 
-**公平同进程热态对比（Triton 磁盘编译缓存已热、常驻层已灌满 12 VRAM + 24 RAM）**：
-- 无 LoRA 4 步（`cuDNN Fast` 无损注意力，35,441 tokens）：`Exact` **132.09s**（末步纯层计算 29.71s） vs `FP8 Fast` **132.08s**（29.94s）——**完全打平（1.00x）**。原因是 Fork 原有的 BF16 Triton 分组 MoE 本身已高度优化，FP8 专家省下的 GEMM 时间被独立的激活旋转/量化/缩放核与 LoRA 外的非专家开销抵消。
-- DMD2 LoRA 6 步（`cuDNN Fast`，`EPB=64`）：`Exact` **215.74s** vs `FP8 Fast` **216.76s**（0.995x，墙钟打平；末步纯计算 FP8 略快 31.07 vs 32.39s）。但 LoRA 下 FP8 扰动使轨迹偏移更明显（视频余弦约 0.85–0.91），**挂 LoRA 日常使用推荐继续用 `Exact`**。
-- 长序列 20fps 15s（129,676 tokens，`Spark` keep 30%，Flash H8 预热）：第 2 步（纯 Spark 步）纯层前向计算 `Exact` **93.26s** vs `FP8 Fast` **84.61s**（**1.102x**，约省 9.3%），2 步后视频 latent 余弦 **`0.9978`**。未缓存的少数层自动交回原流式读取器，常驻层走 FP8。
-- **组合能力 100% 验证通过**：`FP8 Fast` 可与常驻缓存、DMD2 LoRA、`cuDNN Fast` / `Spark`、Grow 任意组合且全程零异常回退（`_fp8_moe_disabled` / `_fp8_dense_disabled` 始终 False）。
-- **推荐使用姿势总结**：
-  - **无 LoRA 求大幅提速（最推荐）**：用 **`sampler_name = "unipc2_bh2_shifted"` + `steps = 8` + `speed_mode = "Exact"`**——`Exact` 保持 bit-exact 确定性，同时步数砍半！实测 UniPC2 8 步在 `Exact` 下仅 **296.7s**（FP8 计算下 **283.9s** vs Euler 16 步 FP8 **568.8s**，严格 2.00x），解码画质无重影且服装比 Euler 16 更贴参考图。
-  - `FP8 Fast` 适合不挂 LoRA、不在意同 seed 微变、想再快约 10% 的长序列场景；追求严格可复现、挂 LoRA、低步数短序列精修都用 `Exact`。
+**`FP8 Fast` 与 `Exact` 的取舍（以下相对关系于优化前旧默认下测得，绝对耗时已不代表当前默认）**：
+- 短序列/挂 DMD2 LoRA 时两者基本打平（LoRA 下 FP8 扰动使轨迹偏移更明显，视频余弦约 0.85–0.91，挂 LoRA 短序列推荐 `Exact`）；长序列 `FP8 Fast` 约快 10%（长片 2 步后视频 latent 余弦 0.9978）。
+- `FP8 Fast` 为有损路径（同 seed 与 Exact latent 余弦约 0.97–0.998）且 MoE down 使用 `atomic_add` 非逐位确定（同 seed 两次运行余弦约 0.976，音频约 0.996）；`Exact` 逐位可复现。
+- **组合能力**：`FP8 Fast` 可与常驻缓存、DMD2 LoRA、`cuDNN Fast` / `Spark` / `Sol Sparse`、Grow 任意组合，全程零异常回退。
+- **推荐使用姿势**：不挂 LoRA 的 20fps 15s 长片主力用 `FP8 Fast + Sol Sparse + unipc2_bh2_shifted 8 步 + Grow 3 sizes`（`stream_kernels` 默认开启）；短/中片或要求严格复现用 `Exact` + `cuDNN Fast`（无 LoRA 可用 UniPC2 8 步，模型前向次数相比 16 步 Euler 减半）。最新实测见 README 第 9 节与「实测结果」。
 - **`20.0 fps` 与长短片切换显存保护修复**：20fps 5s → 26 latent（101 帧解码），15s → 76 latent。修复了 `set_vram_cache_gb` 只改预算数字不淘汰旧显存常驻层的问题：先跑短片灌满 74 GiB（12 层）再切长片时，会自动从后往前淘汰超额层到 55 GiB 预算（9 层）并 `empty_cache()`，实测消除了长片预热注意力的 OOM（修复后 20fps 15s 峰值显存仅 75.3 GiB）。
 
 
@@ -83,7 +81,7 @@
 
 **未吸收的上游内容**：EntroPack 相关代码、`keep_in_ram` 开关（本 Fork 已默认跨任务常驻权重，上游该开关关闭时会清缓存，与常驻设计冲突）、`advisor.py` / 前端监控 JS（本地有改动）、`clips.py` joined 批处理路径。
 
-**关于上游 `stream_kernels` / `expert_kernels.gate_up` 融合内核**：文件已保留在 `backend/`，开关 `MAGI2_STREAM_KERNELS` / `MAGI2_FUSED_GATEUP` **默认关闭**（开启改为 `1`）。实测在本机真权重 4 层对照中单独接入这两个内核（不改任务批次结构）提速在 ±3% 波动内，且 `gate_up` 有 ~0.17% BF16 舍入差异，故默认保持原精确路径。
+**关于上游 `stream_kernels` / `expert_kernels.gate_up` 融合内核**：`stream_kernels`（Triton 融合 mHC pre/post）**现默认开启**（`MAGI2_STREAM_KERNELS` 默认 `1`，设 `0` 回退旧 PyTorch 路径）——13 万 tokens 长片实测全尺寸单步提速约 13–20%，精度对拍 rel≈1.1e-4、cos=1.0（BF16 舍入级）；`expert_kernels.gate_up`（`MAGI2_FUSED_GATEUP`）仍默认关闭（早期 4 层对照提速在 ±3% 波动内、有 ~0.17% BF16 舍入差）。
 
 本目录是 `alisson-anjos/MAGI-2-ComfyUI`（基线提交 `7f62f3b`）的**本机专用 Fork**，专为以下机器适配：
 - GPU：NVIDIA RTX PRO 6000 Blackwell Workstation Edition（96 GB / 95.57 GiB）
