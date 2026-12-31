@@ -45,6 +45,11 @@
 - 本机实测（480×848 20fps 15s、8 步 UniPC2、FP8 Fast、Grow 3 sizes，seed 42）：新版 Sol Sparse 采样 585.5s（冷启动；含 Step 1 约 40s 读盘），热启动预计约 9 分 05 秒采样；全尺寸步 **94.1s**（旧 Sol 132–135s，Spark 106–109s），75% 尺寸步 60s（Spark 57s），Step 2 精确预热 60s（Spark 76.5s）。13 万 tokens 注意力算子级：新 Sol 0.48s/layer vs Spark 0.52–0.54s/layer。图像/音频输出正常、无回退。
 - 建议：**长片 20fps 15s 优先用 `attention_backend = "Sol Sparse"`**（新版已与 WF 的 SOL 同源），会更稳地快过 Spark；短文 / 要求首尾严格时仍可选 `cuDNN Fast` 或 `Spark`。
 
+#### 长序列（>65,536 rows）q/k_norm 模态权重错位修复（15 秒长片电子音根因）
+- 现象：5 秒短片音频正常，15 秒 20fps（约 13 万 tokens）音频出现明显电子音/粗糙；与 FP8/UniPC2/Sol 后端无关（Exact+Euler 也会出现），短于 65,536 rows 时不复现。
+- 根因：`backend/native/transformer.py` 的 `Attention.forward` 长序列分支（`long_seq = rows > 65536`）把 q/k 按 `src = inv_p[a:b]` 重排为序列顺序后做 RMSNorm，但权重切片用了**模态排序顺序**的 `wq_rows[a:b]` / `wk_rows[a:b]`（正确应为 `wq_rows.index_select(0, src)` / `wk_rows.index_select(0, src)`）。由于 `VIDEO=0` 模态排在最前，视频 row 的两种顺序恰好对齐；AUDIO/TEXT/REFERENCE row 则错拿到 VIDEO 模态的 q_norm/k_norm 权重（实测 `mm_layers` [0,1,38,39] 的权重模态间相差 8%–27%），只在长片触发。
+- 修复：已改为按 `src` 索引对应模态权重；用 66,000 行合成测试对拍短序列标准公式，修复后 video/audio/text/reference 四段 q/k/v 相对误差全部为 0.0（修复前 audio/text/reference 三段错位）。
+
 #### 本机真机实测结论（RTX PRO 6000 Blackwell，848×480 双参考，常驻预算短片 74/156 GiB、长片 55/138 GiB）
 
 **公平同进程热态对比（Triton 磁盘编译缓存已热、常驻层已灌满 12 VRAM + 24 RAM）**：

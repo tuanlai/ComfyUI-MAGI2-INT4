@@ -43,6 +43,7 @@
 ### 6. 注意力安全修复与其他后端（`backend/attention.py`）
 - 新增精确 `cuDNN Fast`（cuDNN SDPA + LSE + softmax sink 修正），Windows 官方 PyTorch 无 FlashAttention 时避免慢速回退。
 - **防崩修复**：本机 Windows Blackwell 上 `SageAttention` / `Kitchen Attention` 在 GQA（Hq=8/Hkv=1）会越界写坏显存，后续在 `t.to(dev)` 抛 `access violation 0xC0000005`；现全部安全重定向到精确 `cuDNN Fast`，`Spark` 最后一层和 `Similar` 前半段/最后一层也走 `cuDNN Fast`，`Flash H8` 同样重定向。
+- **长序列（>65,536 rows）q/k_norm 模态权重修复**（`backend/native/transformer.py`）：长片分支里原先把按模态排序的 `wq_rows`/`wk_rows` 用序列下标 `a:b` 切片，但 q/k 已按 `src = inv_p[a:b]` 重排回序列顺序；视频 row 在两种顺序中恰好对齐，所以 5s 短片（<65k tokens，走短序列分支）和视频都正常；15s 20fps 长片（130k tokens）时 AUDIO/TEXT/REFERENCE row 会套错模态的 q_norm/k_norm 权重（4 个 `mm_layers` 的权重按模态不同，实测相差 8%–27%），造成音频电子音/粗糙。已改为 `wq_rows.index_select(0, src)` / `wk_rows.index_select(0, src)`，并与短序列标准公式逐元素验证一致（66,000 行测试中 video/audio/text/reference 四段 q/k/v 相对误差均为 0.0）。
 
 ### 7. 文本编码器与音频路径
 - **FP8→BF16 高精度流式文本编码器**（`backend/text_fp8_bf16.py`）：逐层反量化 FP8 权重到 BF16，纯 PyTorch 计算，不依赖 HF kernels；参考图自动限制长边 ≤2048（`MAGI2_FP8_MAX_REF_EDGE`），显存峰值约 3 GiB，双参考文本编码约 22–27 s。

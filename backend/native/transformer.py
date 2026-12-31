@@ -244,8 +244,11 @@ class Attention(nn.Module):
                 b = min(rows, a + 8192)
                 src = inv_p[a:b]
                 qc = q_in.index_select(0, src).float()
-                wqc = (wq_rows[a:b] if wq_rows.shape[0] > 1 else wq_rows).unsqueeze(1)
-                wkc = (wk_rows[a:b] if wk_rows.shape[0] > 1 else wk_rows).unsqueeze(1)
+                # qc/kc are reordered to sequence order via ``src``; take their matching modality
+                # weights at the same sorted positions (not the raw sequence slice a:b, which
+                # swapped VIDEO weights onto AUDIO/TEXT rows on long clips).
+                wqc = (wq_rows.index_select(0, src) if wq_rows.shape[0] > 1 else wq_rows).unsqueeze(1)
+                wkc = (wk_rows.index_select(0, src) if wk_rows.shape[0] > 1 else wk_rows).unsqueeze(1)
                 qc = qc * torch.rsqrt(qc.pow(2).mean(-1, keepdim=True) + self.q_norm.eps) * wqc
                 q_seq[a:b] = apply_rope(qc, rope[a:b])
                 kc = k_in.index_select(0, src).float()
