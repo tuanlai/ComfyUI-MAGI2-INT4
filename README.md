@@ -16,9 +16,9 @@
 - 40 层中 MoE 专家 9 层常驻显存 + 21 层常驻内存（长片档），非 MoE 权重全部常驻内存。
 - **修复**: 从短片切到长片、`set_vram_cache_gb` 收紧预算时会主动淘汰多余的显存常驻层并 `empty_cache()`，彻底解决“先跑短片把显存灌到 74 GiB，再跑 20fps 15s 长片注意力预热 OOM”的问题（修复后长片峰值约 75–80 GiB）。
 
-### 3. `FP8 Fast` 张量核计算档（新增，可选）
+### 3. `FP8 Fast` 张量核计算档（新增，可选；内核改编自 [Work-Fisher/WF-MAGI2](https://github.com/Work-Fisher/WF-MAGI2)）
 - Sampler 的 `speed_mode` 新增 **`FP8 Fast`**（默认仍是 `Exact`，原路径不动）：
-  - **MoE 专家**：gate/up → SwiGLU → H256 旋转 + FP8 量化 → down → 路由加权原子累加，融合在 Triton 内核 `backend/fp8_convrot.py` 里；
+  - **MoE 专家**：gate/up → SwiGLU → H256 旋转 + FP8 量化 → down → 路由加权原子累加，融合在 Triton 内核 `backend/fp8_convrot.py` 里（Triton 内核本体改编自 [WF-MAGI2 的 `backend/ada_fp8.py` / `grouped.py`](https://github.com/Work-Fisher/WF-MAGI2/tree/main/backend)，调度改写为适配本 Fork 常驻缓存的接口）；
   - **稠密线性**：INT4 码在加载时展开为 FP8，激活逐行量化后跑 `torch._scaled_mm`（cuBLASLt FP8 GEMM）。
   - 与常驻缓存、**DMD2 LoRA**、Grow、`cuDNN Fast` / `Spark` / `Sol Sparse` / `Similar` 全部兼容，不会像 WF-MAGI2 那样挂 LoRA 或开缓存就关注意力加速；遇到可恢复的算子异常自动回退原精确路径。
   - RAM 常驻层用双缓冲 pinned 暂存 + CUDA Event 异步 H2D 与计算重叠。
@@ -29,7 +29,7 @@
 - **吸收上游 UniPC2 BH2**（`backend/unipc_rf.py`）：`unipc2_bh2_shifted`（使用与 `euler` 完全一致的模型原生 shift 网格，二阶预测-校正）与 `unipc2_bh2_logsnr`（**低步数/挂 LoRA 易出重影，已弃用**）。不挂 LoRA 时用 `unipc2_bh2_shifted + 8 步` 可替代旧 16 步 Euler；支持断点续采保存/恢复 solver 状态、与 Grow/FP8 Fast 组合，并**修复了 Grow 放大步误重置音频求解器历史的问题**（只重置视频 solver）。
 - **`fps` 下拉新增 `20.0`**：`[12.5, 20.0, 25.0]`，同时放开 `VALIDATE_INPUTS` 白名单。20fps 15s → 76 个视频 latent（301 帧）；20fps 5s → 26 个 latent（101 帧 ≈ 5.05s）。
 
-### 5. `Sol Sparse` 重写为 WF-MAGI2 同款稀疏实现（长片提速）
+### 5. `Sol Sparse` 重写为 [WF-MAGI2](https://github.com/Work-Fisher/WF-MAGI2) 同款稀疏实现（长片提速）
 - 旧版 `Sol Sparse` 默认 `tau=-4.0`（几乎全稠密）、无空间排序、无精确 sink 区，长片反而比 Spark 慢（12:07 vs 10:45）。
 - 新实现（`backend/attention.py` + `pipeline.py`）：
   - `tau=0.8`（可用 `MAGI2_SOL_TAU` 覆盖）；
@@ -135,6 +135,18 @@
 - 模型权重、文本编码器、`Wan2.2_VAE.pth`、`ear_vae.pyt` 等按 [SETUP_GUIDE.md](SETUP_GUIDE.md) 和上游说明放置；本仓库不含权重。
 - 自带示例：[r2v_int4_convrot_fp8_local.json](examples/r2v_int4_convrot_fp8_local.json)（R2V + DMD2 LoRA 6 步）；其余上游示例（`t2v_*`、`i2v_*`、`r2v_*`、`*_api.json`）保持兼容。
 - 完整节点列表与提示词规范见上游文档：[docs/NODES.md](docs/NODES.md)、[docs/PROMPTS.md](docs/PROMPTS.md)、[ATTENTION.md](ATTENTION.md)。
+
+## Credits / 致谢
+
+本 Fork 只是站在这些项目肩上的代码修改版，特别感谢：
+
+- **[Work-Fisher/WF-MAGI2](https://github.com/Work-Fisher/WF-MAGI2)** — 本 Fork 的 `FP8 Fast` 计算内核（[`backend/ada_fp8.py`](https://github.com/Work-Fisher/WF-MAGI2/blob/main/backend/ada_fp8.py) / `grouped.py` 中的 ConvRot FP8 稠密与 MoE 融合内核，已改编进 `backend/fp8_convrot.py`）以及新版 `Sol Sparse` 的稀疏调度设计（[`backend/clip_attention.py`](https://github.com/Work-Fisher/WF-MAGI2/blob/main/backend/clip_attention.py) 的 `sol_group` / `video_order`：`tau=0.8`、Morton 空间排序、64 行 sink、精确 sink blocks）均来自 WF-MAGI2，特此署名致谢。WF-MAGI2 自身是基于 MAGI-2 与 mesmerlord/ComfyUI-MAGI2Wrapper 的非官方修改版，遵循 MAGI Model Community License。
+- **[alisson-anjos/MAGI-2-ComfyUI](https://github.com/alisson-anjos/MAGI-2-ComfyUI)** — 本 Fork 的直接上游与基线（节点、管线、INT4/QTIP 量化支持及 UniPC2、Grow、Refiner 等功能的来源）。
+- **[SandAI-org/MAGI-2](https://github.com/SandAI-org/MAGI-2)** — 原始 MAGI-2 模型与推理代码（`backend/native/` 的来源，MAGI Model Community License）。
+- **[mesmerlord/ComfyUI-MAGI2Wrapper](https://github.com/mesmerlord/ComfyUI-MAGI2Wrapper)** — 上游 ComfyUI wrapper 的基础实现。
+- **[Comfy-Org/comfy-kitchen](https://github.com/Comfy-Org/comfy-kitchen)** — `sol_attn` / Spark 稀疏注意力与 W4A8 量化内核（`comfy_kitchen`）。
+- **[woct0rdho/SageAttention](https://github.com/woct0rdho/SageAttention)** — 可选的 SageAttention Windows 构建（本 Fork 为防止 GQA 越界崩溃已重定向到精确 `cuDNN Fast`）。
+- **[alisson-anjos/LatentFlow](https://github.com/alisson-anjos/LatentFlow)** — MAGI-2 权重量化工具。
 
 ## License
 Non-commercial use only, under the MAGI Model Community License: [LICENSE](LICENSE), [NOTICE](NOTICE). 模型量化与上游代码来自 [alisson-anjos/MAGI-2-ComfyUI](https://github.com/alisson-anjos/MAGI-2-ComfyUI) 与 [LatentFlow](https://github.com/alisson-anjos/LatentFlow)。

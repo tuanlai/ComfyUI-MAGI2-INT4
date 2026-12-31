@@ -1,6 +1,7 @@
 """Optional FP8 tensor-core ConvRot kernels (MoE experts + dense projections).
 
-Adapted from the ConvRot FP8 kernels in WF-MAGI2 (`backend/ada_fp8.py` and `grouped.py`, Work-Fisher / mesmerlord lineage),
+Adapted from the ConvRot FP8 kernels in WF-MAGI2 (https://github.com/Work-Fisher/WF-MAGI2,
+`backend/ada_fp8.py` and `grouped.py`, Work-Fisher / mesmerlord lineage; full credit in README's Credits section),
 self-contained for ComfyUI-MAGI2-INT4-Local:
 - consumes the raw packed INT4 (`[N, K/2]` int8) and `weight_scale` (`[N]` fp32) already resident in our caches;
 - fuses Hadamard rotation + FP8 row quantization on activations and SwiGLU + rotation + per-256-block FP8 quantization;

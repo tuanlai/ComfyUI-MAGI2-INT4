@@ -24,7 +24,7 @@
 
 - **`speed_mode` 新增 `FP8 Fast` 档**（默认仍是 `Exact`，原无损路径一字未改）：
   - 选用 `FP8 Fast` 时，MoE 专家（gate/up → SwiGLU → H256 旋转 + FP8 量化 → down → 路由加权 FP32 原子累加）走 Triton 融合 FP8 张量核内核；稠密线性投影（`convrot_w4a4` 原始 INT4 原位展开为 FP8 码 + 激活逐行 FP8 量化 + cuBLASLt `_scaled_mm`）走 FP8 GEMM。
-  - 内核实现位于自包含模块 `backend/fp8_convrot.py`（改编自 WF-MAGI2 的 ConvRot FP8 内核并针对本 Fork 缓存结构重写调度）。
+  - 内核实现位于自包含模块 `backend/fp8_convrot.py`（改编自 [Work-Fisher/WF-MAGI2](https://github.com/Work-Fisher/WF-MAGI2) 的 ConvRot FP8 内核 `backend/ada_fp8.py`/`grouped.py`，并针对本 Fork 缓存结构重写调度；致谢见 README）。
   - **跨步块缓存保持关闭**（内部 `cache_mode = "Off (Exact)"`），因此可与 **跨任务权重常驻缓存（VRAM 常驻切片零拷贝直算；RAM 常驻权重双缓冲异步入显存与计算重叠）、DMD2 LoRA（挂在线性层外层自动叠加 LoRA 增量）、Grow（先小后大）、`cuDNN Fast` / `Spark` / `Similar` 注意力** 任意叠加——不像 WF-MAGI2 那样挂 LoRA 或开常驻缓存就关闭注意力加速。
   - **有损近似说明**：激活转 FP8（e4m3）与旋转 TF32 计算有约 1–3% 逐层舍入（真权重单算子余弦 `cos≈0.9995–0.9996`），同 seed 下成片细节/声音可能与 `Exact` 不完全一致；追求严格无损请用 `Exact`。长序列下若遇到可恢复的算子异常会自动关闭对应分支（`self._fp8_moe_disabled` / `self._fp8_dense_disabled`）并无缝回退到精确路径；显存不足（OOM）仍按正常 OOM 处理。
   - 可调环境变量：`MAGI2_FP8_EPB`（每批外层专家数，默认 64）、`MAGI2_FP8_LIMIT`（单批最大行数，默认 32768）。RAM 常驻层通过常驻页锁定（pinned）双缓冲暂存槽 + CUDA Event 异步 DMA 与当前流计算重叠。
@@ -34,7 +34,7 @@
 
 #### `Sol Sparse` 重写为 WF-MAGI2 同款稀疏调度（长片新提速点）
 - 旧版 `Sol Sparse` 调用 `ck.sol_attn` 时默认 `tau=-4.0`（几乎把所有 key 块都送进精确计算）且没有 token 空间排序和精确 sink 区，导致 20fps 15s 长片比 Spark 还慢（实测 12:07 vs 10:45）。
-- 现已按 WF-MAGI2 `ClipAttention.sol_group` / `video_order` 重写（`backend/attention.py` + `pipeline.py`）：
+- 现已按 [Work-Fisher/WF-MAGI2](https://github.com/Work-Fisher/WF-MAGI2) 的 `ClipAttention.sol_group` / `video_order` 重写（`backend/attention.py` + `pipeline.py`）：
   - 默认 `tau=0.8`（可用环境变量 `MAGI2_SOL_TAU` 覆盖）；
   - 视频 token 按 latent 网格做 **Morton 空间交织排序**（`_sol_order` 缓存），首帧（I2V）、音频、文本、参考图 token 排在后面；
   - 在末尾追加 **64 行零 K/V 虚拟 sink**，把 sink logit 分摊到 64 行（`bias - log(64)`）；

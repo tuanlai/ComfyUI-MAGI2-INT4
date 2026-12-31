@@ -324,7 +324,8 @@ def grouped(q, k, v, sinks, valid, mode, tau=-4.0, rows=None):
         keys, values = expand(k), expand(v)
         bias = sinks[lo:hi].float()
         if mode == "Sol Sparse":
-            # WF-MAGI2 style SOL: pack spatially ordered video rows first, keep first-frame/audio/text/
+            # WF-MAGI2 style SOL (https://github.com/Work-Fisher/WF-MAGI2 backend/clip_attention.py sol_group/video_order):
+            # pack spatially ordered video rows first, keep first-frame/audio/text/
             # references and 64 shared zero sink rows in the exact sink blocks (both keys and queries).
             order, video_rows = sol_plan
             total = valid + SOL_SINK_ROWS
