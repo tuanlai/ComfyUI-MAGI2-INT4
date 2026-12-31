@@ -129,7 +129,7 @@
 ## 安装与工作流
 - 将本目录放到 `ComfyUI/custom_nodes/ComfyUI-MAGI2-INT4-Local`（**不要用 alisson 原版覆盖**）。
 - 模型权重、文本编码器、`Wan2.2_VAE.pth`、`ear_vae.pyt` 等按 [SETUP_GUIDE.md](SETUP_GUIDE.md) 和上游说明放置；本仓库不含权重。
-- 自带示例：[r2v_int4_convrot_fp8_local.json](examples/r2v_int4_convrot_fp8_local.json)（R2V + DMD2 LoRA 6 步）；其余上游示例（`t2v_*`、`i2v_*`、`r2v_*`、`*_api.json`）保持兼容。
+- 自带示例：[r2v_int4_convrot_fp8_local.json](examples/r2v_int4_convrot_fp8_local.json)（R2V + DMD2 LoRA 6 步）、[t2v_int4_convrot_fp8_local.json](examples/t2v_int4_convrot_fp8_local.json)（文生视频 · 480×848 竖屏 · 20fps 15s · UniPC2 8 步 · FP8 Fast + Sol Sparse · Grow 3 sizes，本机推荐配置）；其余上游示例（`t2v_*`、`i2v_*`、`r2v_*`、`*_api.json`）保持兼容。
 - 完整节点列表与提示词规范见上游文档：[docs/NODES.md](docs/NODES.md)、[docs/PROMPTS.md](docs/PROMPTS.md)、[ATTENTION.md](ATTENTION.md)。
 
 ## Credits / 致谢

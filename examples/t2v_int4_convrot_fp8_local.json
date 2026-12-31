@@ -1,0 +1,462 @@
+{
+  "last_node_id": 8,
+  "last_link_id": 8,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "MAGI2LoadModel",
+      "pos": [40, 60],
+      "size": [360, 350],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MAGI2_MODEL",
+          "slot_index": 0,
+          "links": [1]
+        }
+      ],
+      "title": "MAGI-2 · Load Model (INT4-ConvRot 全驻留)",
+      "properties": {
+        "Node name for S&R": "MAGI2LoadModel"
+      },
+      "widgets_values": [
+        "MAGI-2-INT4-ConvRot",
+        156.0,
+        "Manual",
+        74.0,
+        64,
+        1024,
+        true,
+        true,
+        true,
+        "",
+        "Auto",
+        "Auto"
+      ]
+    },
+    {
+      "id": 2,
+      "type": "MAGI2W4A8TextEncode",
+      "pos": [40, 460],
+      "size": [480, 420],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "references",
+          "type": "MAGI2_REF_SPEC",
+          "link": null,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "cond",
+          "type": "MAGI2_COND",
+          "slot_index": 0,
+          "links": [2]
+        }
+      ],
+      "title": "MAGI-2 · Text Encode (文生视频提示词)",
+      "properties": {
+        "Node name for S&R": "MAGI2W4A8TextEncode"
+      },
+      "widgets_values": [
+        "text_encoder",
+        "黄昏时分的江南水乡古镇，湿润的青石板路映着沿街灯笼的暖金色光。一位穿月白色旗袍的年轻女子撑着油纸伞，沿河岸缓缓前行；河面上乌篷船轻轻摇曳，灯笼倒影随波光晃动，远处白墙黛瓦隐入薄雾。\n【镜头】前5秒：侧面中景跟拍她的步伐，伞沿雨珠滴落，旗袍衣角随微风轻摆；中间5秒：镜头拉远至河对岸远景，展现古镇全景与归巢的燕子，乌篷船从桥洞下穿过；最后5秒：切回正面近景，她停在石桥边侧头望向河面，嘴角浮现浅笑，水面倒映着暖光。\n【声音】细雨落在伞面与青石板上的淅沥声、河水轻拍石岸声、远处隐约的摇橹声与轻柔脚步声，无音乐，无旁白，无字幕。",
+        ""
+      ]
+    },
+    {
+      "id": 3,
+      "type": "MAGI2EmptyLatent",
+      "pos": [580, 60],
+      "size": [360, 250],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "first_frame",
+          "type": "IMAGE",
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "guide_audio",
+          "type": "AUDIO",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "latent",
+          "type": "MAGI2_LATENT",
+          "slot_index": 0,
+          "links": [3]
+        }
+      ],
+      "title": "MAGI-2 · Empty Latent (480×848 · 20fps · 15s)",
+      "properties": {
+        "Node name for S&R": "MAGI2EmptyLatent"
+      },
+      "widgets_values": [
+        480,
+        848,
+        15.0,
+        20.0,
+        1,
+        "auto"
+      ]
+    },
+    {
+      "id": 4,
+      "type": "MAGI2Sampler",
+      "pos": [1000, 60],
+      "size": [420, 900],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MAGI2_MODEL",
+          "link": 1
+        },
+        {
+          "name": "positive",
+          "type": "MAGI2_COND",
+          "link": 2
+        },
+        {
+          "name": "latent_image",
+          "type": "MAGI2_LATENT",
+          "link": 3
+        },
+        {
+          "name": "sampler",
+          "type": "SAMPLER",
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "sigmas",
+          "type": "SIGMAS",
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "ref_latents",
+          "type": "MAGI2_REF_LATENTS",
+          "link": null,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "samples",
+          "type": "MAGI2_SAMPLES",
+          "slot_index": 0,
+          "links": [4]
+        },
+        {
+          "name": "report",
+          "type": "STRING",
+          "slot_index": 1,
+          "links": []
+        }
+      ],
+      "title": "MAGI-2 · Sampler (8步 / UniPC2 / FP8 Fast / Sol Sparse / Grow 3 sizes)",
+      "properties": {
+        "Node name for S&R": "MAGI2Sampler"
+      },
+      "widgets_values": [
+        42,
+        "fixed",
+        8,
+        "unipc2_bh2_shifted",
+        "magi2_shifted",
+        "FP8 Fast",
+        true,
+        8,
+        7.0,
+        3.0,
+        "Sol Sparse",
+        30.0,
+        0,
+        false,
+        "Flash H8",
+        "3 sizes"
+      ]
+    },
+    {
+      "id": 5,
+      "type": "MAGI2Decode",
+      "pos": [1460, 60],
+      "size": [340, 230],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "MAGI2_SAMPLES",
+          "link": 4
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": null,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "slot_index": 0,
+          "links": [5]
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "slot_index": 1,
+          "links": [6]
+        },
+        {
+          "name": "fps",
+          "type": "FLOAT",
+          "slot_index": 2,
+          "links": [7]
+        }
+      ],
+      "title": "MAGI-2 · Decode",
+      "properties": {
+        "Node name for S&R": "MAGI2Decode"
+      },
+      "widgets_values": [
+        "turbo_vae",
+        "ear_vae.pyt",
+        256,
+        "",
+        0
+      ]
+    },
+    {
+      "id": 6,
+      "type": "CreateVideo",
+      "pos": [1460, 340],
+      "size": [340, 200],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 5
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "shape": 7,
+          "link": 6
+        },
+        {
+          "name": "fps",
+          "type": "FLOAT",
+          "widget": {
+            "name": "fps"
+          },
+          "link": 7
+        },
+        {
+          "name": "bit_depth",
+          "type": "COMBO",
+          "widget": {
+            "name": "bit_depth"
+          },
+          "link": null
+        },
+        {
+          "name": "color_space",
+          "type": "COMBO",
+          "widget": {
+            "name": "color_space"
+          },
+          "link": null
+        },
+        {
+          "name": "chroma_subsampling",
+          "type": "COMBO",
+          "widget": {
+            "name": "chroma_subsampling"
+          },
+          "link": null
+        },
+        {
+          "name": "codec",
+          "type": "COMBO",
+          "widget": {
+            "name": "codec"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "VIDEO",
+          "type": "VIDEO",
+          "slot_index": 0,
+          "links": [8]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CreateVideo"
+      },
+      "widgets_values": [
+        20.0,
+        "auto",
+        "sRGB",
+        "auto",
+        "none"
+      ]
+    },
+    {
+      "id": 7,
+      "type": "SaveVideo",
+      "pos": [1460, 580],
+      "size": [340, 330],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": 8
+        },
+        {
+          "name": "filename_prefix",
+          "type": "STRING",
+          "widget": {
+            "name": "filename_prefix"
+          },
+          "link": null
+        },
+        {
+          "name": "format",
+          "type": "COMFY_DYNAMICCOMBO_V3",
+          "widget": {
+            "name": "format"
+          },
+          "link": null
+        },
+        {
+          "name": "format.codec",
+          "type": "COMFY_DYNAMICCOMBO_V3",
+          "widget": {
+            "name": "format.codec"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "Node name for S&R": "SaveVideo"
+      },
+      "widgets_values": [
+        "video/MAGI-2/t2v_int4_convrot_20fps",
+        "mp4",
+        "auto"
+      ],
+      "widgets_values_named": {
+        "filename_prefix": "video/MAGI-2/t2v_int4_convrot_20fps",
+        "format": "mp4",
+        "format.codec": "auto"
+      }
+    },
+    {
+      "id": 8,
+      "type": "MarkdownNote",
+      "pos": [40, 1000],
+      "size": [1760, 360],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "properties": {},
+      "widgets_values": [
+        "**本机 INT4-ConvRot Fork · 文生视频（T2V）工作流 · 20fps 推荐配置**\n\n- **纯文生视频**：不需要任何参考图/视频；直接在 `MAGI-2 · Text Encode` 改提示词即可。建议三段式：画面主体/风格/光线 → 按时间顺序的动作与镜头 → 同步声音（环境声/对白/无音乐声明）。\n- **默认配置（本机实测最快组合）**：`480×848 竖屏 · 20fps · 15s`（76 视频 latent / 解码 301 帧）· `unipc2_bh2_shifted` 8 步 · `FP8 Fast` · `Sol Sparse` · `Grow 3 sizes`（1 步 50% → 5 步 75% → 2 步全尺寸）。同规格双参考 R2V 实测整单 561s（9分21秒）；纯 T2V 少了参考编码与约 1.4k tokens，会略快。\n- **横屏 / 短片**：把 `Empty Latent` 的 `width / height` 改为 `848 / 480`；5 秒短片把 `seconds` 改为 `5.0`（Grow 3 sizes 仍可用，追求最稳可把 Sampler 的 `grow` 设为 `Off`）。\n- **画质优先 / 严格复现**：Sampler 的 `speed_mode` 改 `Exact`、`attention_backend` 改 `cuDNN Fast`（会回到约 10 分钟级）；同 seed 下 `FP8 Fast` 因 MoE 原子加不逐位确定，但无系统性画质或高动态损失。\n- **想挂 DMD2 LoRA 6 步**：在 Load Model 与 Sampler 之间加 `MAGI-2 · Load LoRA`（选 `magi2_dmd2_v4_4-6step_WIP_g0120.safetensors`，strength 1.0），Sampler 改 `steps=6`、`sampler_name=euler`、`speed_mode=Exact`、`attention_backend=cuDNN Fast`、`grow=Off`。\n- 首次运行第 1 步会把 228 GB 权重灌进显存+内存（约 1–2 分钟），之后同会话复用热缓存、0 权重读盘；输出在 `ComfyUI/output/video/MAGI-2/` 下。"
+      ]
+    }
+  ],
+  "links": [
+    [1, 1, 0, 4, 0, "MAGI2_MODEL"],
+    [2, 2, 0, 4, 1, "MAGI2_COND"],
+    [3, 3, 0, 4, 2, "MAGI2_LATENT"],
+    [4, 4, 0, 5, 0, "MAGI2_SAMPLES"],
+    [5, 5, 0, 6, 0, "IMAGE"],
+    [6, 5, 1, 6, 1, "AUDIO"],
+    [7, 5, 2, 6, 2, "FLOAT"],
+    [8, 6, 0, 7, 0, "VIDEO"]
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "① 模型与提示词",
+      "bounding": [20, 10, 520, 890],
+      "color": "#3f789e",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 2,
+      "title": "② 画幅 / 时长 / 帧率",
+      "bounding": [560, 10, 400, 330],
+      "color": "#6f5c8a",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 3,
+      "title": "③ 采样（FP8 Fast · Sol Sparse · UniPC2 8步 · Grow 3 sizes）",
+      "bounding": [980, 10, 460, 990],
+      "color": "#6a8a5f",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 4,
+      "title": "④ 解码与输出",
+      "bounding": [1440, 10, 380, 930],
+      "color": "#88A",
+      "font_size": 24,
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.9,
+      "offset": [0, 0]
+    }
+  },
+  "version": 0.4
+}
